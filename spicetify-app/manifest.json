@@ -1,0 +1,7 @@
+{
+  "name": "SoundCloud",
+  "icon": "<svg viewBox='0 0 24 24' width='24' height='24' fill='currentColor'><path d='M1 14.5v3h1v-3zm2-1.5v4.5h1V13zm2-1v5.5h1V12zm2-1.5v7h1v-7zm2 .5v6.5h1V11zm2-3.5v10h9a3.5 3.5 0 0 0 0-7 6 6 0 0 0-9-3z'/></svg>",
+  "active-icon": "<svg viewBox='0 0 24 24' width='24' height='24' fill='currentColor'><path d='M1 14.5v3h1v-3zm2-1.5v4.5h1V13zm2-1v5.5h1V12zm2-1.5v7h1v-7zm2 .5v6.5h1V11zm2-3.5v10h9a3.5 3.5 0 0 0 0-7 6 6 0 0 0-9-3z'/></svg>",
+  "subfiles": [],
+  "extension_files": []
+}

@@ -1,0 +1,25 @@
+# SoundCloud in Spotify
+
+The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, next to Marketplace).
+
+## How it works
+- `helper.js` runs hidden in the background (it starts when you log in to Windows).
+- When Spotify starts, the helper restarts it once, within a few seconds, with a local debug port (`--remote-debugging-port=9222`).
+  It only does this for a Spotify that started less than a minute ago, so music that's already playing is never interrupted.
+- Through that port it removes SoundCloud's "don't embed me" header and fixes SoundCloud's cookies, so the site can run inside Spotify.
+- The tab itself is a Spicetify custom app: `%APPDATA%\spicetify\CustomApps\soundcloud\index.js`.
+  SoundCloud stays loaded when you switch to another Spotify page, so music keeps playing.
+- If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
+
+## After a Spotify update
+Run `spicetify backup apply` (as for all of Spicetify).
+
+## Turn it off
+- Stop the autostart: `Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name SoundCloudInSpotify`
+- Stop the running helper: end the `node.exe` process that runs `helper.js` in Task Manager (Details tab).
+- Remove the tab: `spicetify config custom_apps soundcloud-` then `spicetify apply`
+
+## Good to know
+- While Spotify runs with the debug port, other programs on this PC can control Spotify (it is local only, not reachable from the internet).
+- Log: `helper.log` in this folder (cleared on each start).
+- Tests: `node test\headers.test.js`. The other files in `test\` are tools for checking Spotify while it runs.

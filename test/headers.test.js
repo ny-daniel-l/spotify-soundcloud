@@ -1,0 +1,25 @@
+const assert = require("assert");
+const { cleanHeaders, crossSiteCookie, argsOf } = require("../helper");
+
+assert.deepStrictEqual(argsOf('"C:\\Users\\X\\AppData\\Roaming\\Spotify\\Spotify.exe" --autostart --minimized'), ["--autostart", "--minimized"]);
+assert.deepStrictEqual(argsOf("C:\\Users\\X\\AppData\\Roaming\\Spotify\\spotify.exe"), []);
+assert.deepStrictEqual(argsOf('"C:\\Program Files\\Spotify.exe"  --uri=spotify:track:1 '), ["--uri=spotify:track:1"]);
+
+assert.strictEqual(crossSiteCookie("sc_theme=dark; path=/; SameSite=Lax"), "sc_theme=dark; path=/; SameSite=None; Secure");
+assert.strictEqual(crossSiteCookie("a=1; Secure; samesite=strict; HttpOnly"), "a=1; HttpOnly; SameSite=None; Secure");
+assert.strictEqual(crossSiteCookie("a=1"), "a=1; SameSite=None; Secure");
+
+const out = cleanHeaders([
+  { name: "X-Frame-Options", value: "SAMEORIGIN" },
+  { name: "Content-Security-Policy", value: "default-src 'self'; frame-ancestors 'self'; img-src *" },
+  { name: "content-security-policy", value: "frame-ancestors 'none'" },
+  { name: "Content-Type", value: "text/html" },
+  { name: "content-encoding", value: "gzip" },
+  { name: "set-cookie", value: "x=1; Path=/" },
+]);
+assert.deepStrictEqual(out, [
+  { name: "Content-Security-Policy", value: "default-src 'self'; img-src *" },
+  { name: "Content-Type", value: "text/html" },
+  { name: "set-cookie", value: "x=1; Path=/; SameSite=None; Secure" },
+]);
+console.log("headers test passed");
