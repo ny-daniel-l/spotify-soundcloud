@@ -1,5 +1,5 @@
-// SoundCloud tab: the full soundcloud.com inside Spotify.
-// Needs the helper (C:\Users\Danie\spotify-soundcloud\helper.js), which sets window.__scHelper.
+﻿// SoundCloud tab: the full soundcloud.com inside Spotify.
+// Needs the helper (helper.js in this repo), which sets window.__scHelper.
 // Without it, falls back to SoundCloud's embed player for pasted links.
 const react = Spicetify.React;
 const h = react.createElement;
@@ -86,10 +86,10 @@ function LinkPlayer() {
     saved.length > 0 && h("div", null,
       h("h3", null, "Saved"),
       saved.map((u) => h("div", { key: u, style: { display: "flex", gap: 8, alignItems: "center", padding: "4px 0" } },
-        h("button", { onClick: () => setCurrent(u), style: { ...btn, padding: "4px 12px" }, "aria-label": "Play " + u }, "▶"),
+        h("button", { onClick: () => setCurrent(u), style: { ...btn, padding: "4px 12px" }, "aria-label": "Play " + u }, "â–¶"),
         h("span", { style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: u === current ? "#ff5500" : "inherit" } },
           u.replace(/^https:\/\/(on\.|m\.)?soundcloud\.com\//, "")),
-        h("button", { onClick: () => store(saved.filter((x) => x !== u)), style: { background: "none", border: 0, color: "#aaa", cursor: "pointer" }, "aria-label": "Remove " + u }, "✕")))));
+        h("button", { onClick: () => store(saved.filter((x) => x !== u)), style: { background: "none", border: 0, color: "#aaa", cursor: "pointer" }, "aria-label": "Remove " + u }, "âœ•")))));
 }
 
 function render() {
