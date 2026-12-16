@@ -7,7 +7,8 @@ The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, ne
 - When Spotify starts, the helper restarts it once, within a few seconds, with a local debug port (`--remote-debugging-port=9222`).
   It only does this for a Spotify that started less than a minute ago, so music that's already playing is never interrupted.
 - Through that port it removes SoundCloud's "don't embed me" header and fixes SoundCloud's cookies, so the site can run inside Spotify.
-- The tab itself is a Spicetify custom app: `%APPDATA%\spicetify\CustomApps\soundcloud\index.js`.
+- The tab itself is a Spicetify custom app in `spicetify-app\`. `%APPDATA%\spicetify\CustomApps\soundcloud` is a link (junction) to that folder,
+  so edit it here, then run `spicetify apply`. On a new PC: `New-Item -ItemType Junction -Path "$env:APPDATA\spicetify\CustomApps\soundcloud" -Target "<repo>\spicetify-app"`.
   SoundCloud stays loaded when you switch to another Spotify page, so music keeps playing.
 - If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
 
