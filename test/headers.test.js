@@ -1,5 +1,10 @@
 const assert = require("assert");
-const { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie } = require("../helper");
+const { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, isItemUrl } = require("../helper");
+
+assert.ok(isItemUrl("https://soundcloud.com/ninesomnia/makaveli"));
+assert.ok(isItemUrl("https://soundcloud.com/buzzing-playlists/sets/buzzing-pop"));
+for (const bad of ["https://evil.com/a/b", "https://soundcloud.com.evil.com/a/b", "https://soundcloud.com/a", "javascript:alert(1)//soundcloud.com/a/b",
+  "https://soundcloud.com/a/b?x=1", "https://soundcloud.com/a/b/c/d", 42, undefined]) assert.ok(!isItemUrl(bad), String(bad));
 
 assert.ok(isScCookie({ domain: ".soundcloud.com" }) && isScCookie({ domain: "secure.soundcloud.com" }));
 assert.ok(!isScCookie({ domain: ".google.com" }) && !isScCookie({ domain: "evilsoundcloud.com" }));

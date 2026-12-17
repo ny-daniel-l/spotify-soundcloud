@@ -21,6 +21,9 @@ html, body, .header, .l-container.l-content { background-color: #121212 !importa
 ::-webkit-scrollbar-thumb:hover { background: hsla(0, 0%, 100%, .5); }
 ::-webkit-scrollbar-button { display: none; }
 
+/* Sound comes from the helper's invisible player, so SoundCloud's own player bar here would show nothing useful. */
+.playControls { display: none !important; }
+
 /* Upsell banners, app-store ads and the legal footer: noise inside Spotify. */
 .l-product-banners,
 .l-footer,

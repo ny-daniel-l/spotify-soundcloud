@@ -31,6 +31,9 @@ const POPUP_PATCH = `\nif (/(^|\\.)soundcloud\\.com$/.test(location.hostname) &&
   };
 }`;
 
+// Sends play/pause clicks in SoundCloud frames to the invisible player (binding __scPlay).
+const PLAY_INTERCEPT = "\n" + require("fs").readFileSync(require("path").join(__dirname, "play-intercept.js"), "utf8");
+
 // Tells the SoundCloud tab in Spotify that the full site can load.
 const HELPER_MARK = `\nif (location.hostname === "xpui.app.spotify.com") window.__scHelper = true;`;
 
@@ -111,9 +114,9 @@ async function run() {
     Promise.all([
       send("Fetch.enable", { patterns }, sessionId),
       send("Page.enable", {}, sessionId)
-        .then(() => send("Page.addScriptToEvaluateOnNewDocument", { source: COOKIE_PATCH + POPUP_PATCH + HELPER_MARK }, sessionId)),
-      // Without Runtime.enable the binding only reaches frames that already exist.
-      send("Runtime.enable", {}, sessionId).then(() => send("Runtime.addBinding", { name: "__scLogin" }, sessionId)),
+        .then(() => send("Page.addScriptToEvaluateOnNewDocument", { source: COOKIE_PATCH + POPUP_PATCH + PLAY_INTERCEPT + HELPER_MARK }, sessionId)),
+      // Without Runtime.enable the bindings only reach frames that already exist.
+      send("Runtime.enable", {}, sessionId).then(() => Promise.all(["__scLogin", "__scPlay"].map((name) => send("Runtime.addBinding", { name }, sessionId)))),
       send("Runtime.evaluate", { expression: HELPER_MARK }, sessionId),
       // SoundCloud's service worker would serve its pages without passing through here.
       send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, sessionId)
@@ -132,6 +135,7 @@ async function run() {
     // Re-mark after every load: on startup we can attach just before Spotify's page is replaced.
     if (msg.method === "Page.loadEventFired") return void send("Runtime.evaluate", { expression: HELPER_MARK }, msg.sessionId).catch(() => {});
     if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scLogin") return void browserLogin();
+    if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scPlay") return void onPlayClick(msg.params.payload);
     if (msg.method !== "Fetch.requestPaused") return;
     const p = msg.params;
     const s = msg.sessionId;
@@ -306,7 +310,7 @@ const clickHeroPlay = (path) => `(() => {
   const docs = [document.querySelector("iframe.webiIframe")?.contentDocument, document].filter(Boolean);
   for (const d of docs) {
     const b = [...d.querySelectorAll("button, a")].find((b) =>
-      /^play$/i.test(b.getAttribute("aria-label") || b.title || "") && b.getBoundingClientRect().width >= 40);
+      /^(play|abspielen)$/i.test(b.getAttribute("aria-label") || b.title || "") && b.getBoundingClientRect().width >= 40);
     if (b) { b.click(); return true; }
   }
   return false;
@@ -350,6 +354,26 @@ async function playerPlayTrack(url) {
 }
 const playerState = () => inEngine(PLAYER_STATE);
 const playerToggle = () => inEngine(`document.querySelector(".playControls__play")?.click()`);
+
+// Any page in Spotify can call the binding: only real SoundCloud track/playlist links get played.
+const isItemUrl = (u) => typeof u === "string" && /^https:\/\/soundcloud\.com\/[^/?#]+\/[^/?#]+(\/[^/?#]+)?$/.test(u);
+let lastItem = "";
+let clicks = Promise.resolve();
+// A play button in Spotify's SoundCloud tab was clicked: the same item again pauses/resumes, another one plays.
+function onPlayClick(payload) {
+  clicks = clicks.then(async () => {
+    let url;
+    try { url = JSON.parse(payload).url; } catch {}
+    if (!isItemUrl(url)) return log("play click ignored:", String(payload).slice(0, 120));
+    try {
+      if (url === lastItem && (await playerState()).title) return void (await playerToggle());
+      lastItem = url;
+      await playerPlayTrack(url);
+    } catch (e) {
+      log("play failed", url, e.message);
+    }
+  });
+}
 
 async function stopEngine() {
   await engineStarting;
@@ -424,4 +448,4 @@ async function main() {
 }
 
 module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin,
-  startEngine, playerPlayTrack, playerState, playerToggle };
+  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl };
