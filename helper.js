@@ -131,7 +131,7 @@ async function run() {
     }
     // Re-mark after every load: on startup we can attach just before Spotify's page is replaced.
     if (msg.method === "Page.loadEventFired") return void send("Runtime.evaluate", { expression: HELPER_MARK }, msg.sessionId).catch(() => {});
-    if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scLogin") return void browserLogin(send, msg.sessionId);
+    if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scLogin") return void browserLogin();
     if (msg.method !== "Fetch.requestPaused") return;
     const p = msg.params;
     const s = msg.sessionId;
@@ -174,10 +174,26 @@ const toSpotifyCookie = (c) => ({
 });
 let loginRunning = false;
 
-async function browserLogin(send, sessionId) {
+// Runs one step in Spotify's page over a fresh connection: Spotify may have restarted since the sign-in began.
+async function inSpotify(step) {
+  const { ws, send } = await connect(await browserWs());
+  try {
+    const page = (await send("Target.getTargets")).targetInfos.find((t) => t.type === "page" && t.url.includes("xpui"));
+    if (!page) throw new Error("Spotify page not found");
+    const { sessionId } = await send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+    return await Promise.race([step((m, p) => send(m, p, sessionId)), sleep(10000).then(() => { throw new Error("Spotify did not answer"); })]);
+  } finally {
+    ws.close();
+  }
+}
+const notify = (text) => inSpotify((send) => send("Runtime.evaluate", { expression: `Spicetify.showNotification(${JSON.stringify(text)})` }))
+  .catch((e) => log("notify failed", e.message));
+
+async function browserLogin() {
   if (loginRunning) return;
   loginRunning = true;
   log("SoundCloud popup blocked; opening sign-in in Edge");
+  notify("SoundCloud sign-in opens in a separate window");
   let edge, cdp;
   try {
     const exe = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].filter(Boolean)
@@ -193,13 +209,13 @@ async function browserLogin(send, sessionId) {
       if (v) cdp = await connect(v.webSocketDebuggerUrl);
     }
     if (!cdp) throw new Error("Edge did not open its debug port");
+    // Started from a background program, Windows may open the window behind Spotify: ask for the front.
+    spawn("powershell.exe", ["-NoProfile", "-Command", `(New-Object -ComObject WScript.Shell).AppActivate(${edge.pid})`], { stdio: "ignore" });
     // When Edge exits, the socket isn't always reported closed: never wait on it for long.
-    let exited = false;
-    edge.once("exit", () => (exited = true));
     const ask = (method) => Promise.race([cdp.send(method), sleep(5000).then(() => null)]).catch(() => null);
     let cookies = [];
     // Until signed in, the window is closed, or 10 minutes pass.
-    for (const end = Date.now() + 10 * 60e3; Date.now() < end && !exited; await sleep(1500)) {
+    for (const end = Date.now() + 10 * 60e3; Date.now() < end; await sleep(1500)) {
       const targets = await ask("Target.getTargets");
       if (!targets?.targetInfos.some((t) => t.type === "page" && /^https?:/.test(t.url))) break;
       const got = await ask("Storage.getCookies");
@@ -209,9 +225,12 @@ async function browserLogin(send, sessionId) {
     }
     if (!cookies.some((c) => c.name === "oauth_token")) return log("sign-in window closed without signing in");
     cookies = cookies.filter((c) => c.name !== "datadome");
-    await send("Network.setCookies", { cookies: cookies.map(toSpotifyCookie) }, sessionId);
-    await send("Runtime.evaluate", { expression: `document.getElementById("sc-frame")?.setAttribute("src", "https://soundcloud.com/discover")` }, sessionId);
+    await inSpotify(async (send) => {
+      await send("Network.setCookies", { cookies: cookies.map(toSpotifyCookie) });
+      await send("Runtime.evaluate", { expression: `document.getElementById("sc-frame")?.setAttribute("src", "https://soundcloud.com/discover")` });
+    });
     log("signed in to SoundCloud via Edge; copied", cookies.length, "cookies to Spotify");
+    notify("Signed in to SoundCloud");
   } catch (e) {
     log("Edge sign-in failed", e.message);
   } finally {
