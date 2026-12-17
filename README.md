@@ -75,6 +75,18 @@ it closes by itself and the tab reloads **signed in**.
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+### 💿 SoundCloud Now Playing
+While SoundCloud plays, the panel on the right shows the **SoundCloud
+track**: big cover, like, plays and likes, **about the artist** and
+**related tracks** you can play with one click.
+
+</td>
+<td></td>
+<td></td>
+</tr>
 </table>
 
 <p align="center"><img src="docs/readme/divider.svg" width="100%" alt="" /></p>
@@ -110,6 +122,8 @@ flowchart LR
   track big in the SoundCloud tab.
 - **One search.** [`sc-search.js`](sc-search.js) asks SoundCloud's search through the signed-in invisible player.
   Click a row to play it, or the title to open it in the tab. SoundCloud's own search field in the tab is hidden.
+- **Now Playing panel.** [`sc-panel.js`](sc-panel.js) lies over Spotify's Now Playing panel while SoundCloud is active;
+  the helper gets the track, its uploader and related tracks from SoundCloud's API through the invisible player.
 - **Signing in.** Email + password sign-in works directly in the tab. The Edge sign-in window uses its own profile
   in `%LOCALAPPDATA%\spotify-soundcloud\login-browser` (delete that folder to forget that login). The helper
   copies SoundCloud's login cookies into Spotify.
