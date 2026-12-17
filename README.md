@@ -21,8 +21,12 @@ The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, ne
 - **Playing music:** Spotify's built-in browser can't decode most SoundCloud audio (AAC, and the DRM-protected tracks).
   So the sound comes from an invisible Microsoft Edge (headless, same profile as the sign-in) that the helper starts
   and stops together with Spotify. Play buttons in the tab (`play-intercept.js`) send the track or playlist there,
-  and the bar at the bottom of the tab shows and controls it (play/pause, previous, next, seek, volume).
-  Clicking the title opens that track in the tab.
+  and the volume in the Windows mixer follows Spotify's (`volume-sync.ps1`).
+- **One player bar:** whoever starts playing last, Spotify or SoundCloud, is the active source, and the other one
+  pauses. While SoundCloud is active, its controls take the place of Spotify's own bar at the bottom, on every page
+  (`sc-bar.js`, put into Spotify's page by the helper): play/pause, previous, next, seek, shuffle, repeat, like,
+  and Spotify's volume, which SoundCloud follows. Clicking the title opens the track big in the SoundCloud tab.
+- SoundCloud links that would open a new window open in the tab instead (Spotify would hand them to your browser).
 - If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
 
 ## After a Spotify update
@@ -38,4 +42,4 @@ Run `spicetify backup apply` (as for all of Spicetify).
   The same goes for the Edge sign-in window (port 9224) while it is open, and the invisible player (port 9225) while Spotify runs.
 - Log: `helper.log` in this folder (cleared on each start).
 - Tests: `node test\headers.test.js`. With Spotify and the helper running (and signed in): `node test\player.test.js`,
-  `node test\miniplayer.test.js` (these play music). The other files in `test\` are tools for checking Spotify while it runs.
+  `node test\miniplayer.test.js`, `node test\onebar.test.js` (these play music; pause Spotify first). The other files in `test\` are tools for checking Spotify while it runs.

@@ -34,6 +34,8 @@ const POPUP_PATCH = `\nif (/(^|\\.)soundcloud\\.com$/.test(location.hostname) &&
 // Sends play/pause clicks in SoundCloud frames to the invisible player (binding __scPlay).
 const PLAY_INTERCEPT = "\n" + require("fs").readFileSync(require("path").join(__dirname, "play-intercept.js"), "utf8");
 
+const SC_BAR = require("fs").readFileSync(require("path").join(__dirname, "sc-bar.js"), "utf8");
+
 // Tells the SoundCloud tab in Spotify that the full site can load.
 const HELPER_MARK = `\nif (location.hostname === "xpui.app.spotify.com") window.__scHelper = true;`;
 
@@ -132,8 +134,15 @@ async function run() {
       // Workers can't intercept requests; just let them start.
       if (type !== "page" && type !== "iframe") return void send("Runtime.runIfWaitingForDebugger", {}, msg.params.sessionId).catch(() => {});
       log("attached", type, url);
-      if (type === "page" && url.startsWith("https://xpui.app.spotify.com")) xpuiSession = msg.params.sessionId;
-      return void watch(msg.params.sessionId);
+      const sessionId = msg.params.sessionId;
+      watch(sessionId);
+      if (type === "page" && url.startsWith("https://xpui.app.spotify.com")) {
+        xpuiSession = sessionId;
+        // One player bar for Spotify and SoundCloud (sc-bar.js): now, and after every reload of Spotify's page.
+        send("Page.addScriptToEvaluateOnNewDocument", { source: SC_BAR }, sessionId).catch(() => {});
+        send("Runtime.evaluate", { expression: SC_BAR }, sessionId).catch(() => {});
+      }
+      return;
     }
     // Re-mark after every load: on startup we can attach just before Spotify's page is replaced.
     if (msg.method === "Page.loadEventFired") return void send("Runtime.evaluate", { expression: HELPER_MARK }, msg.sessionId).catch(() => {});
@@ -328,8 +337,8 @@ const clickHeroPlay = (path) => `(() => {
   for (const d of docs) {
     const b = [...d.querySelectorAll("button, a")].find((b) =>
       /^(play|pause|abspielen|pausieren)$/i.test(b.getAttribute("aria-label") || b.title || "") && b.getBoundingClientRect().width >= 40);
-    // The page's big button already says pause: this item is playing, leave it alone.
-    if (b) { if (/^(play|abspielen)$/i.test(b.getAttribute("aria-label") || b.title || "")) b.click(); return true; }
+    // Its label can be stale (it may say pause while another track plays), so the caller checks what really plays.
+    if (b) { b.click(); return true; }
   }
   return false;
 })()`;
@@ -363,15 +372,21 @@ const inEngine = async (expression) => {
 };
 
 // Plays one track from its soundcloud.com link.
+// Is this track, or a track from this playlist (its link carries the playlist), playing?
+const isPlaying = (s, pathname) => !!s?.playing && !!s.url &&
+  (new URL(s.url).pathname === pathname || (pathname.includes("/sets/") && decodeURIComponent(s.url).includes(pathname.split("/").pop())));
 async function playerPlayTrack(url) {
   const { pathname } = new URL(url);
   // Already on that page: navigating again would only reload it, so just press play.
   if ((await inEngine("location.pathname")) !== pathname) await inEngine(`location.href = ${JSON.stringify(url)}`);
+  let clicked = 0;
   for (let i = 0; i < 60; i++) {
     await sleep(250);
-    if (await inEngine(clickHeroPlay(pathname)).catch(() => false)) return log("player: playing", url);
+    if (isPlaying(await playerState().catch(() => null), pathname)) return log("player: playing", url);
+    // The page's big play button; again if 2 s later it still isn't playing (the first press can hit a stale pause).
+    if (Date.now() - clicked > 2000 && (await inEngine(clickHeroPlay(pathname)).catch(() => false))) clicked = Date.now();
   }
-  throw new Error("play button not found on " + url);
+  throw new Error(clicked ? "did not start playing: " + url : "play button not found on " + url);
 }
 const playerState = () => inEngine(PLAYER_STATE);
 const playerToggle = () => inEngine(`document.querySelector(".playControls__play")?.click()`);
@@ -402,7 +417,10 @@ function onPlayerCommand(payload) {
   if (!Object.hasOwn(PLAYER_COMMANDS, cmd) || (needsValue && !(typeof value === "number" && value >= 0 && value <= 1))) {
     return log("player command ignored:", String(payload).slice(0, 80));
   }
-  clicks = clicks.then(() => inEngine(PLAYER_COMMANDS[cmd](value))).catch((e) => log("player command failed", cmd, e.message));
+  const queued = Date.now();
+  clicks = clicks.then(() => inEngine(PLAYER_COMMANDS[cmd](value)))
+    .then(() => Date.now() - queued > 2000 && log("player command slow", cmd, Date.now() - queued + "ms"))
+    .catch((e) => log("player command failed", cmd, e.message));
 }
 
 // Any page in Spotify can call the binding: only real SoundCloud track/playlist links get played.
@@ -502,4 +520,4 @@ async function main() {
 }
 
 module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin,
-  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl, inEngine };
+  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl, inEngine, isPlaying };

@@ -39,3 +39,13 @@ assert.deepStrictEqual(out, [
   { name: "set-cookie", value: "x=1; Path=/; SameSite=None; Secure" },
 ]);
 console.log("headers test passed");
+
+const { isPlaying } = require("../helper");
+const st = (url, playing = true) => ({ url, playing });
+assert.ok(isPlaying(st("https://soundcloud.com/ninesomnia/makaveli"), "/ninesomnia/makaveli"));
+assert.ok(!isPlaying(st("https://soundcloud.com/ninesomnia/makaveli", false), "/ninesomnia/makaveli"));
+assert.ok(!isPlaying(st("https://soundcloud.com/nine-vicious-vault/homage"), "/ninesomnia/makaveli"));
+assert.ok(isPlaying(st("https://soundcloud.com/a/b?in=user/sets/my-list"), "/user/sets/my-list"));
+assert.ok(isPlaying(st("https://soundcloud.com/a/b?in_system_playlist=personalized-tracks%3A%3Adani%3A12"), "/discover/sets/personalized-tracks::dani:12"));
+assert.ok(!isPlaying(st(""), "/a/b"));
+console.log("isPlaying test passed");
