@@ -1,7 +1,8 @@
 <div align="center">
 
-<img src="docs/readme/banner.svg" width="100%" alt="SoundCloud in Spotify: the whole soundcloud.com as a tab inside Spotify, with one search and one player bar" />
+<img src="docs/readme/banner.svg" width="100%" alt="SoundCloud in Spotify: the whole soundcloud.com as a tab inside Spotify, with one search, one player bar and one Now Playing" />
 
+[![Release](https://img.shields.io/github/v/release/ny-daniel-l/spotify-soundcloud?style=for-the-badge&color=ff5500&label=release)](https://github.com/ny-daniel-l/spotify-soundcloud/releases/latest)
 [![Spicetify](https://img.shields.io/badge/Spicetify-custom%20app-1ed760?style=for-the-badge&logo=spotify&logoColor=white)](https://spicetify.app)
 [![SoundCloud](https://img.shields.io/badge/SoundCloud-full%20site-ff5500?style=for-the-badge&logo=soundcloud&logoColor=white)](https://soundcloud.com)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white)](#-setup)
@@ -11,9 +12,9 @@
 [![Microsoft Edge](https://img.shields.io/badge/Edge-invisible%20player-0078D7?style=flat-square&logo=microsoftedge&logoColor=white)](#-how-it-works)
 
 **The full soundcloud.com as a tab in Spotify**: the SoundCloud icon sits at the top left, next to Marketplace.
-Search both at once, play both from **one player bar**, and never leave Spotify.
+Search both at once, play both from **one player bar**, see both in **one Now Playing**, and never leave Spotify.
 
-[Features](#-what-you-get) · [How it works](#-how-it-works) · [Setup](#-setup) · [Turn it off](#-turn-it-off) · [Good to know](#-good-to-know)
+[Latest release](https://github.com/ny-daniel-l/spotify-soundcloud/releases/latest) · [Features](#-what-you-get) · [How it works](#-how-it-works) · [Setup](#-setup) · [Turn it off](#-turn-it-off) · [Good to know](#-good-to-know)
 
 </div>
 
@@ -89,12 +90,21 @@ track**: big cover, like, plays and likes, **about the artist** and
 ### 🖥 Big view
 The button at the top right of that panel opens a **big view**: huge cover,
 blurred background and the track's **waveform** with its **timed comments**,
-like on SoundCloud (a switch turns them off): hover, click or drag to seek. Spotify's window buttons
-hide until you rest the mouse at the top. It stays open when Spotify takes
-over and shows Spotify's song.
+like on SoundCloud. Hover, click or drag to seek, arrow keys skip 5 s.
+Comments can be **turned off**, the waveform speed is yours to pick
+(**Smooth / Normal / Light**), and the controls **fade out** while Spotify
+isn't focused. It stays open when Spotify takes over and shows Spotify's
+song. **Esc** closes it.
 
 </td>
-<td></td>
+<td valign="top">
+
+### 🎧 Every track plays
+Spotify's built-in browser can't play most SoundCloud audio (AAC and
+protected tracks). Here it plays in an **invisible Edge**, and its volume
+in the Windows mixer **follows Spotify's**.
+
+</td>
 </tr>
 </table>
 
@@ -110,6 +120,9 @@ flowchart LR
   H -- "starts / stops with Spotify" --> E
   B["🎚 sc-bar.js<br/>one player bar"] -- controls --> E
   S --- B
+  S --- N["💿 sc-panel.js<br/>Now Playing"]
+  N -- "opens" --> V["🖥 sc-big.js<br/>big view"]
+  V -- controls --> E
   L["🔐 Edge sign-in window"] -- "login cookies" --> T
 ```
 
@@ -134,7 +147,8 @@ flowchart LR
 - **Now Playing panel.** [`sc-panel.js`](sc-panel.js) lies over Spotify's Now Playing panel while SoundCloud is active;
   the helper gets the track, its uploader and related tracks from SoundCloud's API through the invisible player.
 - **Big view.** [`sc-big.js`](sc-big.js) draws the waveform (SoundCloud's own samples, fetched with the track
-  details) on a canvas; with Spotify active it shows Spotify's song and controls Spotify.
+  details) on a canvas, repainted only when something moved (Smooth 60 fps, Normal 30, Light 8); with Spotify
+  active it shows Spotify's song and controls Spotify.
 - **Signing in.** Email + password sign-in works directly in the tab. The Edge sign-in window uses its own profile
   in `%LOCALAPPDATA%\spotify-soundcloud\login-browser` (delete that folder to forget that login). The helper
   copies SoundCloud's login cookies into Spotify.
@@ -189,6 +203,8 @@ Run `spicetify backup apply` (as for all of Spicetify).
 > not reachable from the internet. The same goes for the Edge sign-in window (port 9224) while it is open, and the
 > invisible player (port 9225) while Spotify runs.
 
+- **Not there yet:** autoplay of a SoundCloud queue inside Spotify's own queue. SoundCloud continues with its own
+  next track.
 - **Log:** `helper.log` in this folder (cleared on each start).
 - **Tests:** `node test\headers.test.js`. With Spotify and the helper running (and signed in):
   `node test\player.test.js`, `node test\miniplayer.test.js`, `node test\onebar.test.js`
@@ -205,6 +221,8 @@ spotify-look.css    makes SoundCloud look like Spotify
 play-intercept.js   catches play clicks in the tab and sends them to the invisible player
 sc-bar.js           SoundCloud's controls inside Spotify's player bar
 sc-search.js        SoundCloud results and suggestions in Spotify's search
+sc-panel.js         the SoundCloud track in Spotify's Now Playing panel
+sc-big.js           the big view: huge cover, waveform with timed comments
 volume-sync.ps1     the player's Windows mixer level follows Spotify
 test/               tests and tools for checking Spotify while it runs
 ```
