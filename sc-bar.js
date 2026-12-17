@@ -78,7 +78,11 @@
   #sc-bar .play { background: #fff; color: #000; border-radius: 50%; width: 32px; height: 32px; padding: 0; margin: 0 8px; }
   #sc-bar .play:hover { color: #000; transform: scale(1.04); }
   #sc-bar .left { display: flex; align-items: center; gap: 12px; min-width: 0; padding-left: 8px; }
-  #sc-bar .left img { width: 56px; height: 56px; border-radius: 4px; flex: none; background: #282828; }
+  #sc-bar .art { width: 56px; height: 56px; border-radius: 4px; flex: none; background: #282828; overflow: hidden; }
+  #sc-bar .art img { width: 100%; height: 100%; display: block; }
+  #sc-bar .art img[hidden] { display: none; }
+  #sc-bar.loading .art { animation: sc-bar-pulse 1.2s ease-in-out infinite; }
+  @keyframes sc-bar-pulse { 50% { background: #3e3e3e; } }
   #sc-bar .text { min-width: 0; }
   #sc-bar .title { font-size: 14px; color: #fff; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
   #sc-bar .title:hover { text-decoration: underline; }
@@ -96,7 +100,7 @@
   #sc-bar input[type=range] { width: 93px; accent-color: #fff; cursor: pointer; }
 </style>
 <div class="left">
-  <img alt="">
+  <div class="art"><img alt=""></div>
   <div class="text"><a class="title" tabindex="0" role="link"></a><div class="artist"></div></div>
   <button class="like" aria-label="Like on SoundCloud"></button>
 </div>
@@ -120,6 +124,7 @@
   <input type="range" min="0" max="1" step="0.01" aria-label="Volume">
 </div>`;
     const $ = (s) => bar.querySelector(s);
+    $("img").onerror = (e) => { e.target.hidden = true; };
     $(".play").onclick = () => {
       cmd("toggle");
       if (sc && !sc.playing) {
@@ -159,7 +164,11 @@
     const v = pending ? { title: "Loading…", artist: "", artwork: "", playing: true, duration: 0, liked: false,
       shuffle: !!scState()?.shuffle, repeat: scState()?.repeat || "none" } : scState();
     const art = (v.artwork || "").replace("-t50x50", "-t120x120");
-    if ($("img").getAttribute("src") !== art) $("img").src = art;
+    // No cover (while loading, or a track without one): the grey box shows instead of a broken image.
+    bar.classList.toggle("loading", !!pending);
+    const img = $("img");
+    if (!art) { img.removeAttribute("src"); img.hidden = true; }
+    else if (img.getAttribute("src") !== art) { img.hidden = false; img.src = art; }
     $(".title").textContent = v.title;
     $(".title").title = v.title;
     $(".artist").textContent = v.artist;
