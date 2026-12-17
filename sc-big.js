@@ -58,6 +58,10 @@
     #sc-big .ctrl .play:hover { color: #000; }
     #sc-big .ctrl .on { color: var(--sc-accent); }
     #sc-big .like { position: absolute; right: 100px; }
+    #sc-big .ctrl .coms-btn { position: absolute; left: 48px; border-radius: 16px; gap: 8px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
+    #sc-big .ctrl .coms-btn[aria-pressed=true] { color: #ff7a33; }
+    #sc-big .ctrl .coms-btn[aria-pressed=false] span { text-decoration: line-through; }
+    #sc-big.no-coms .coms, #sc-big.no-coms .bubble, #sc-big.src-spotify .coms-btn { display: none !important; }
     #sc-big .like.on { color: var(--sc-accent); }
     #sc-panel .big-btn { margin-left: auto; background: none; border: 0; color: #b3b3b3; cursor: pointer; padding: 8px; display: inline-flex; border-radius: 50%; }
     #sc-panel .big-btn:hover { color: #fff; background: #1f1f1f; }
@@ -66,6 +70,7 @@
   stops.push(() => style.remove());
 
   let view = null, stateAt = 0, lastKey = "";
+  const COMS_KEY = "soundcloud-tab:big-comments", showComs = () => localStorage.getItem(COMS_KEY) !== "off";
   const onState = () => { stateAt = Date.now(); };
   addEventListener("sc-player", onState);
   stops.push(() => removeEventListener("sc-player", onState));
@@ -100,6 +105,7 @@
       <div class="mid"><img class="cover" alt=""><div class="info"><div class="src"></div><div class="title"></div><div class="artist"></div><div class="stats"></div></div></div>
       <div class="bottom"><div class="wave"><canvas aria-label="Seek" role="slider" tabindex="0"></canvas><div class="coms"></div><div class="hovert" hidden></div><div class="bubble" hidden></div></div><div class="times"><span class="t1"></span><span class="t2"></span></div>
         <div class="ctrl">
+          <button class="coms-btn" aria-pressed="true" title="Show comments on the waveform"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M2 2.5h12v8H7l-3 3v-3H2z"/></svg><span>Comments</span></button>
           <button class="shuffle" aria-label="Shuffle">${icon("shuffle", 20)}</button>
           <button class="prev" aria-label="Previous">${icon("skip-back", 24)}</button>
           <button class="play" aria-label="Play"></button>
@@ -111,6 +117,10 @@
     const $ = (s) => view.querySelector(s);
     const act = (sc, sp) => () => (window.__scNow ? sc() : sp());
     $(".close").onclick = close;
+    // The setting: comments on the waveform on or off (remembered).
+    const paintComs = () => { view.classList.toggle("no-coms", !showComs()); $(".coms-btn").setAttribute("aria-pressed", String(showComs())); $(".coms-btn").title = (showComs() ? "Hide" : "Show") + " comments on the waveform"; };
+    $(".coms-btn").onclick = () => { localStorage.setItem(COMS_KEY, showComs() ? "off" : "on"); paintComs(); };
+    paintComs();
     $(".play").onclick = act(() => scCmd("toggle"), () => P()?.togglePlay());
     $(".next").onclick = act(() => scCmd("next"), () => P()?.next());
     $(".prev").onclick = act(() => scCmd("prev"), () => P()?.back());
@@ -192,6 +202,7 @@
     if (key !== lastKey) { // the track changed: texts and pictures
       lastKey = key;
       view.style.setProperty("--sc-accent", n.src === "soundcloud" ? "#ff5500" : "#1ed760");
+      view.classList.toggle("src-spotify", n.src === "spotify");
       $(".bg").style.backgroundImage = n.cover ? `url("${encodeURI(n.cover)}")` : "";
       $(".cover").src = n.cover || "";
       $(".cover").style.visibility = n.cover ? "" : "hidden";
@@ -253,7 +264,7 @@
     if (!ht.hidden) { ht.textContent = time(hoverF * n.dur); ht.style.left = hoverF * c.clientWidth + "px"; }
     // While playing, a comment pops up as its moment passes (like on SoundCloud).
     const now_ = performance.now();
-    if (n.playing && n.comments.length) {
+    if (n.playing && n.comments.length && showComs()) {
       let i = -1;
       for (let k = 0; k < n.comments.length && n.comments[k].at <= pos; k++) i = k;
       if (i !== popIdx && i >= 0 && pos - n.comments[i].at < 1) {
