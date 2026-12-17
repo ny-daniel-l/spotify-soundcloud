@@ -156,6 +156,8 @@
   function render() {
     const spot = document.querySelector(".main-nowPlayingBar-nowPlayingBar");
     const show = active === "soundcloud" && (pending || sc?.title) && spot;
+    window.__scNow = show ? { pending: !!pending, url: sc?.url, liked: !!sc?.liked } : null; // sc-panel.js shows the same track
+    window.__scPanelRender?.();
     if (!show) { if (bar) bar.style.display = "none"; return; }
     if (!bar) build();
     const r = spot.getBoundingClientRect();

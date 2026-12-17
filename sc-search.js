@@ -117,13 +117,16 @@
   let nextId = 0;
   window.__scSearchDone = (id, res) => { waiting.get(id)?.(res); waiting.delete(id); };
   stops.push(() => delete window.__scSearchDone);
-  const ask = (q, limit) => new Promise((done) => {
+  const request = (body) => new Promise((done) => {
     if (typeof window.__scSearch !== "function") return done({ error: true });
     const id = ++nextId;
     waiting.set(id, done);
-    window.__scSearch(JSON.stringify({ id, q, limit }));
+    window.__scSearch(JSON.stringify({ ...body, id }));
     setTimeout(() => waiting.delete(id) && done({ error: true }), 15000);
   });
+  const ask = (q, limit) => request({ q, limit });
+  window.__scAsk = request; // sc-panel.js asks for track details the same way
+  stops.push(() => delete window.__scAsk);
 
   // The (sticky) header with Spotify's filter chips; its next sibling holds Spotify's results.
   function chipsBlock() {

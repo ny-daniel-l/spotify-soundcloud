@@ -34,7 +34,7 @@ const POPUP_PATCH = `\nif (/(^|\\.)soundcloud\\.com$/.test(location.hostname) &&
 // Sends play/pause clicks in SoundCloud frames to the invisible player (binding __scPlay).
 const PLAY_INTERCEPT = "\n" + require("fs").readFileSync(require("path").join(__dirname, "play-intercept.js"), "utf8");
 
-const SC_BAR = ["sc-bar.js", "sc-search.js"].map((f) => require("fs").readFileSync(require("path").join(__dirname, f), "utf8")).join("\n;\n");
+const SC_BAR = ["sc-bar.js", "sc-search.js", "sc-panel.js"].map((f) => require("fs").readFileSync(require("path").join(__dirname, f), "utf8")).join("\n;\n");
 
 // Tells the SoundCloud tab in Spotify that the full site can load.
 const HELPER_MARK = `\nif (location.hostname === "xpui.app.spotify.com") window.__scHelper = true;`;
@@ -433,35 +433,62 @@ async function playerPlayTrack(url) {
 const playerState = () => inEngine(PLAYER_STATE);
 const playerToggle = () => inEngine(`document.querySelector(".playControls__play")?.click()`);
 
-// Searches SoundCloud for tracks, as soundcloud.com does, from the signed-in player (the login never leaves it).
-async function scSearch(q, limit = 20) {
+// Asks SoundCloud's API (the one soundcloud.com uses) from the signed-in player: the login never leaves it.
+async function scApi(path, params = {}) {
   const res = await inEngine(`(async () => {
     // The web app's id, as its own requests use it (it can change; the known one is the fallback).
     const fromPage = performance.getEntriesByType("resource").map((e) => e.name)
       .find((n) => n.startsWith("https://api-v2.soundcloud.com/") && n.includes("client_id="));
     const clientId = (fromPage && new URL(fromPage).searchParams.get("client_id")) || "QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k";
     const token = document.cookie.match(/(?:^|; )oauth_token=([^;]+)/)?.[1];
-    const url = "https://api-v2.soundcloud.com/search/tracks?" + new URLSearchParams({ q: ${JSON.stringify(q)}, limit: ${limit}, client_id: clientId });
+    const url = "https://api-v2.soundcloud.com" + ${JSON.stringify(path)} + "?" + new URLSearchParams({ ...${JSON.stringify(params)}, client_id: clientId });
     const r = await fetch(url, { headers: token ? { Authorization: "OAuth " + token } : {} });
-    if (!r.ok) return { error: r.status };
-    return { tracks: ((await r.json()).collection || []).map((t) => ({
-      title: t.title, artist: t.publisher_metadata?.artist || t.user?.username || "", url: t.permalink_url,
-      artwork: t.artwork_url || t.user?.avatar_url || "", duration: Math.round((t.full_duration || t.duration || 0) / 1000),
-      preview: t.policy === "SNIP", // only a 30 s preview without SoundCloud Go+
-    })) };
+    return r.ok ? { json: await r.json() } : { error: r.status };
   })()`);
-  if (res.error) throw new Error("SoundCloud search failed: HTTP " + res.error);
-  return res.tracks.filter((t) => isItemUrl(t.url));
+  if (res.error) throw new Error(`SoundCloud ${path} failed: HTTP ${res.error}`);
+  return res.json;
+}
+const trackOf = (t) => ({
+  title: t.title, artist: t.publisher_metadata?.artist || t.user?.username || "", url: t.permalink_url,
+  artwork: t.artwork_url || t.user?.avatar_url || "", duration: Math.round((t.full_duration || t.duration || 0) / 1000),
+  preview: t.policy === "SNIP", // only a 30 s preview without SoundCloud Go+
+});
+
+// Searches SoundCloud for tracks, as soundcloud.com does.
+async function scSearch(q, limit = 20) {
+  const { collection = [] } = await scApi("/search/tracks", { q, limit });
+  return collection.map(trackOf).filter((t) => isItemUrl(t.url));
 }
 
-// Spotify's search field asks (sc-search.js): answer with SoundCloud tracks, or an error the page shows.
+// Everything the Now Playing panel shows for a track: details, its uploader, related tracks.
+async function scInfo(url) {
+  const t = await scApi("/resolve", { url: url.split("?")[0] });
+  if (t.kind !== "track") throw new Error("not a track: " + t.kind);
+  const [u, rel] = await Promise.all([
+    scApi(`/users/${t.user.id}`).catch(() => t.user),
+    scApi(`/tracks/${t.id}/related`, { limit: 10 }).catch(() => ({ collection: [] })),
+  ]);
+  const big = (img) => (img || "").replace("-large.", "-t500x500.");
+  return {
+    ...trackOf(t), artwork: big(t.artwork_url || u.avatar_url),
+    plays: t.playback_count ?? null, likes: t.likes_count ?? null, reposts: t.reposts_count ?? null, comments: t.comment_count ?? null,
+    genre: t.genre || "", created: t.release_date || t.display_date || t.created_at || "",
+    user: { name: u.username || "", url: u.permalink_url || "", avatar: big(u.avatar_url), followers: u.followers_count ?? null,
+      description: (u.description || "").slice(0, 600), city: u.city || "", verified: !!u.verified },
+    related: (rel.collection || []).map(trackOf).filter((r) => isItemUrl(r.url)),
+  };
+}
+
+// Spotify's page asks (sc-search.js, sc-panel.js): {id, q, limit} searches, {id, info: url} gets a track's details.
 async function onSearch(payload) {
-  let id, q, limit;
-  try { ({ id, q, limit = 20 } = JSON.parse(payload)); } catch {}
+  let id, q, limit, info;
+  try { ({ id, q, limit = 20, info } = JSON.parse(payload)); } catch {}
+  const reply = (res) => inSpotifyPage(`window.__scSearchDone?.(${id}, ${JSON.stringify(res)})`);
+  if (Number.isInteger(id) && typeof info === "string" && isItemUrl(info))
+    return reply(await scInfo(info).then((track) => ({ track }), (e) => (log("track info failed", e.message), { error: true })));
   if (!Number.isInteger(id) || typeof q !== "string" || !q.trim() || q.length > 200 || !(Number.isInteger(limit) && limit >= 1 && limit <= 20))
     return log("search ignored:", String(payload).slice(0, 120));
-  const res = await scSearch(q, limit).then((tracks) => ({ tracks }), (e) => (log("search failed", e.message), { error: true }));
-  inSpotifyPage(`window.__scSearchDone?.(${id}, ${JSON.stringify(res)})`);
+  reply(await scSearch(q, limit).then((tracks) => ({ tracks }), (e) => (log("search failed", e.message), { error: true })));
 }
 
 // Commands from the mini player in Spotify's SoundCloud tab (binding __scPlayer).
@@ -613,4 +640,4 @@ async function main() {
 }
 
 module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin,
-  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl, inEngine, isPlaying, scSearch };
+  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl, inEngine, isPlaying, scSearch, scInfo };
