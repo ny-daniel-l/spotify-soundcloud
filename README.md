@@ -88,8 +88,10 @@ track**: big cover, like, plays and likes, **about the artist** and
 
 ### 🖥 Big view
 The button at the top right of that panel opens a **big view**: huge cover,
-blurred background and the track's **waveform**, live in orange, click to
-seek. It stays open when Spotify takes over and shows Spotify's song.
+blurred background and the track's **waveform** with its **timed comments**,
+like on SoundCloud: hover, click or drag to seek. Spotify's window buttons
+hide until you rest the mouse at the top. It stays open when Spotify takes
+over and shows Spotify's song.
 
 </td>
 <td></td>

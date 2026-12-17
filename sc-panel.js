@@ -55,11 +55,13 @@
   let panel = null, shownUrl = null, info = null, infoFor = null;
   function load(url) {
     infoFor = url; info = null;
-    window.__scAsk?.({ info: url }).then((res) => { if (infoFor === url) { info = res; paint(); } });
+    window.__scAsk?.({ info: url }).then((res) => { if (infoFor === url) { info = res; window.__scTrackInfo = res?.track || null; paint(); } });
   }
   function render() {
     const now = window.__scNow;
     const host = document.querySelector(".main-nowPlayingView-container");
+    const url = now && !now.pending ? now.url?.split("?")[0] : null;
+    if (url && path(url) !== path(infoFor)) load(url); // also with the panel closed: the big view (sc-big.js) uses it
     if (!now || !host) { panel?.remove(); return; }
     if (!panel) {
       panel = document.createElement("div");
@@ -77,8 +79,6 @@
       panel.onkeydown = (e) => { if (e.key === "Enter" && e.target.matches(".rel, [data-open]")) e.target.click(); };
     }
     if (panel.parentElement !== host) host.appendChild(panel);
-    const url = now.pending ? null : now.url?.split("?")[0];
-    if (url && path(url) !== path(infoFor)) load(url);
     if (url !== shownUrl || panel.dataset.liked !== String(now.liked)) { shownUrl = url; panel.dataset.liked = String(now.liked); paint(); }
   }
   function paint() {

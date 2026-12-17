@@ -464,9 +464,10 @@ async function scSearch(q, limit = 20) {
 async function scInfo(url) {
   const t = await scApi("/resolve", { url: url.split("?")[0] });
   if (t.kind !== "track") throw new Error("not a track: " + t.kind);
-  const [u, rel] = await Promise.all([
+  const [u, rel, com] = await Promise.all([
     scApi(`/users/${t.user.id}`).catch(() => t.user),
     scApi(`/tracks/${t.id}/related`, { limit: 10 }).catch(() => ({ collection: [] })),
+    scApi(`/tracks/${t.id}/comments`, { threaded: 0, filter_replies: 1, limit: 200, offset: 0 }).catch(() => ({ collection: [] })),
   ]);
   const big = (img) => (img || "").replace("-large.", "-t500x500.");
   // The waveform as SoundCloud draws it: 1800 heights, averaged down to 300 values 0..1 for the big view.
@@ -479,6 +480,10 @@ async function scInfo(url) {
     ...trackOf(t), artwork: big(t.artwork_url || u.avatar_url),
     plays: t.playback_count ?? null, likes: t.likes_count ?? null, reposts: t.reposts_count ?? null, comments: t.comment_count ?? null,
     waveform: wave,
+    // Timed comments, as SoundCloud shows them on the waveform.
+    comments: (com.collection || []).filter((c) => typeof c.timestamp === "number" && c.body)
+      .map((c) => ({ at: c.timestamp / 1000, body: String(c.body).slice(0, 300), user: c.user?.username || "", avatar: c.user?.avatar_url || "" }))
+      .sort((a, b) => a.at - b.at),
     genre: t.genre || "", created: t.release_date || t.display_date || t.created_at || "",
     user: { name: u.username || "", url: u.permalink_url || "", avatar: big(u.avatar_url), followers: u.followers_count ?? null,
       description: (u.description || "").slice(0, 600), city: u.city || "", verified: !!u.verified },
