@@ -59,6 +59,14 @@
     #sc-big .ctrl .on { color: var(--sc-accent); }
     #sc-big .like { position: absolute; right: 100px; }
     #sc-big .ctrl .coms-btn { position: absolute; left: 44px; width: 40px; height: 40px; }
+    #sc-big .ctrl .set-btn { position: absolute; left: 92px; width: 40px; height: 40px; }
+    #sc-big .set-menu { position: absolute; left: 92px; bottom: 52px; background: #282828; border-radius: 6px; padding: 4px; min-width: 190px;
+      box-shadow: 0 16px 24px rgba(0,0,0,.4); }
+    #sc-big .set-h { font-size: 12px; font-weight: 700; color: #b3b3b3; padding: 8px 10px 4px; }
+    #sc-big .set-menu button { display: flex; width: 100%; justify-content: space-between; align-items: baseline; border-radius: 3px; padding: 10px; color: #fff; font-size: 14px; }
+    #sc-big .set-menu button:hover { background: #3e3e3e; transform: none; }
+    #sc-big .set-menu button small { color: #b3b3b3; font-size: 12px; }
+    #sc-big .set-menu button[aria-checked=true] span { color: #ff5500; }
     #sc-big .ctrl .coms-btn[aria-pressed=true] { color: #ff5500; }
     #sc-big .ctrl .coms-btn[aria-pressed=true]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; }
     /* Spotify not focused: only cover, title and waveform stay; the controls fade away. */
@@ -75,12 +83,28 @@
 
   let view = null, stateAt = 0, lastKey = "";
   const COMS_KEY = "soundcloud-tab:big-comments", showComs = () => localStorage.getItem(COMS_KEY) !== "off";
+  // The setting for how often the waveform moves: smooth looks best, light saves a slow laptop's CPU.
+  const SPEED_KEY = "soundcloud-tab:big-speed";
+  const SPEEDS = { smooth: { fps: 60, label: "Smooth", note: "60 fps" }, normal: { fps: 30, label: "Normal", note: "30 fps" },
+    light: { fps: 8, label: "Light", note: "saves CPU" } };
+  const speed = () => SPEEDS[localStorage.getItem(SPEED_KEY)] ? localStorage.getItem(SPEED_KEY) : "smooth";
   const onState = () => { stateAt = Date.now(); };
   addEventListener("sc-player", onState);
   stops.push(() => removeEventListener("sc-player", onState));
 
-  // What plays now, from whichever source is active (sc-bar.js sets __scNow while SoundCloud is active).
+  // Clicked but not yet confirmed by the player: shown as clicked for up to 3 s.
+  let expected = {};
+  const expect = (key, value) => { expected[key] = { value, until: performance.now() + 3000 }; };
   function now() {
+    const n = rawNow();
+    for (const [k, e] of Object.entries(expected)) {
+      if (n[k] === e.value || performance.now() > e.until) delete expected[k];
+      else n[k] = e.value;
+    }
+    return n;
+  }
+  // What plays now, from whichever source is active (sc-bar.js sets __scNow while SoundCloud is active).
+  function rawNow() {
     if (window.__scNow) {
       const s = window.__scPlayerState || {}, t = window.__scTrackInfo;
       const info = t && path(t.url) === path(s.url) ? t : null;
@@ -110,6 +134,11 @@
       <div class="bottom"><div class="wave"><canvas aria-label="Seek" role="slider" tabindex="0"></canvas><div class="coms"></div><div class="hovert" hidden></div><div class="bubble" hidden></div></div><div class="times"><span class="t1"></span><span class="t2"></span></div>
         <div class="ctrl">
           <button class="coms-btn" aria-pressed="true" aria-label="Comments on the waveform"><svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H8l-3 2.5v-2.5H2.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M5 6.5h6M5 8.75h4"/></svg></button>
+          <button class="set-btn" aria-label="Waveform settings" aria-haspopup="menu" title="Waveform speed"><svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.2 11.5a6 6 0 1 1 11.6 0"/><path d="M8 9.5l3-3.5"/><circle cx="8" cy="9.6" r=".9" fill="currentColor" stroke="none"/></svg></button>
+          <div class="set-menu" role="menu" hidden aria-label="Waveform speed">
+            <div class="set-h">Waveform speed</div>
+            ${Object.entries(SPEEDS).map(([k, v]) => `<button role="menuitemradio" data-speed="${k}"><span>${v.label}</span><small>${v.note}</small></button>`).join("")}
+          </div>
           <button class="shuffle" aria-label="Shuffle">${icon("shuffle", 20)}</button>
           <button class="prev" aria-label="Previous">${icon("skip-back", 24)}</button>
           <button class="play" aria-label="Play"></button>
@@ -123,14 +152,22 @@
     $(".close").onclick = close;
     // The setting: comments on the waveform on or off (remembered).
     const paintComs = () => { view.classList.toggle("no-coms", !showComs()); $(".coms-btn").setAttribute("aria-pressed", String(showComs())); $(".coms-btn").title = (showComs() ? "Hide" : "Show") + " comments"; };
-    $(".coms-btn").onclick = () => { localStorage.setItem(COMS_KEY, showComs() ? "off" : "on"); paintComs(); };
+    $(".coms-btn").onclick = () => { localStorage.setItem(COMS_KEY, showComs() ? "off" : "on"); paintComs(); comKey = ""; placeComments(now()); };
     paintComs();
-    $(".play").onclick = act(() => scCmd("toggle"), () => P()?.togglePlay());
-    $(".next").onclick = act(() => scCmd("next"), () => P()?.next());
-    $(".prev").onclick = act(() => scCmd("prev"), () => P()?.back());
-    $(".shuffle").onclick = act(() => scCmd("shuffle"), () => P()?.toggleShuffle());
-    $(".repeat").onclick = act(() => scCmd("repeat"), () => P()?.toggleRepeat());
-    $(".like").onclick = act(() => scCmd("like"), () => P()?.toggleHeart());
+    const menu = $(".set-menu");
+    const paintSpeed = () => menu.querySelectorAll("[data-speed]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.speed === speed())));
+    $(".set-btn").onclick = () => { menu.hidden = !menu.hidden; paintSpeed(); };
+    menu.onclick = (e) => { const b = e.target.closest("[data-speed]"); if (b) { localStorage.setItem(SPEED_KEY, b.dataset.speed); paintSpeed(); menu.hidden = true; } };
+    view.addEventListener("pointerdown", (e) => { if (!e.target.closest(".set-menu, .set-btn")) menu.hidden = true; });
+    // Every button shows its result at once; the player confirms a moment later (or the view goes back after 3 s).
+    const press = (key, value, sc, sp) => () => { if (key) expect(key, value(now())); (window.__scNow ? sc : sp)(); draw(); };
+    const nextRepeat = (n) => (n.src === "soundcloud" ? { none: "one", one: "all", all: "none" } : { none: "all", all: "one", one: "none" })[n.repeat];
+    $(".play").onclick = press("playing", (n) => !n.playing, () => scCmd("toggle"), () => P()?.togglePlay());
+    $(".next").onclick = press(null, null, () => scCmd("next"), () => P()?.next());
+    $(".prev").onclick = press(null, null, () => scCmd("prev"), () => P()?.back());
+    $(".shuffle").onclick = press("shuffle", (n) => !n.shuffle, () => scCmd("shuffle"), () => P()?.toggleShuffle());
+    $(".repeat").onclick = press("repeat", nextRepeat, () => scCmd("repeat"), () => P()?.toggleRepeat());
+    $(".like").onclick = press("liked", (n) => !n.liked, () => scCmd("like"), () => P()?.toggleHeart());
     const c = $("canvas"), fOf = (e) => { const r = c.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
     c.onpointermove = (e) => { hoverF = fOf(e); };
     c.onpointerleave = () => { if (!dragging) hoverF = null; };
@@ -232,19 +269,23 @@
       $(".artist").textContent = n.artist;
       $(".stats").innerHTML = n.stats.filter((s) => s[1] != null).map(([i, v]) => `<span>${icon(i, 11)} ${num(v)}</span>`).join("");
     }
-    $(".play").innerHTML = icon(n.playing ? "pause" : "play", 24);
+    // Only when something changed: replacing a button's icon between mouse down and up loses the click.
+    const set = (sel, key, html) => { const b = $(sel); if (b.dataset.k !== key) { b.dataset.k = key; b.innerHTML = html; } };
+    set(".play", String(n.playing), icon(n.playing ? "pause" : "play", 24));
     $(".play").setAttribute("aria-label", n.playing ? "Pause" : "Play");
     $(".shuffle").classList.toggle("on", n.shuffle);
     $(".repeat").classList.toggle("on", n.repeat !== "none");
-    $(".repeat").innerHTML = icon(n.repeat === "one" ? "repeat-once" : "repeat", 20);
+    set(".repeat", n.repeat, icon(n.repeat === "one" ? "repeat-once" : "repeat", 20));
     $(".like").classList.toggle("on", n.liked);
-    $(".like").innerHTML = icon(n.liked ? "heart-active" : "heart", 22);
+    set(".like", String(n.liked), icon(n.liked ? "heart-active" : "heart", 22));
     $(".like").setAttribute("aria-pressed", String(n.liked));
+    $(".like").setAttribute("aria-label", n.liked ? "Unlike" : "Like");
     $(".t2").textContent = time(n.dur);
     placeComments(n);
   }
   // Comment avatars at their moment in the track (one per 22 px, like SoundCloud when they crowd).
   function placeComments(n) {
+    if (!showComs()) return; // hidden: no width to place them by
     const box = view.querySelector(".coms"), w = box.clientWidth;
     const key = n.title + "|" + n.comments.length + "|" + n.dur + "|" + w;
     if (key === comKey) return;
@@ -270,16 +311,22 @@
   }
 
   // The waveform: every frame while the view is open, so it moves smoothly.
-  function frame() {
+  let lastFrame = 0, paintKey = "";
+  function frame(t) {
     if (!view) return;
     requestAnimationFrame(frame);
+    if (t - lastFrame < 1000 / SPEEDS[speed()].fps - 2) return;
+    lastFrame = t;
     const n = now(), pos = shownPos(n), f = n.dur ? pos / n.dur : 0;
     const shownF = dragging && hoverF != null ? hoverF : f;
     view.querySelector(".t1").textContent = time(shownF * n.dur);
     const c = view.querySelector("canvas");
     c.setAttribute("aria-valuenow", String(Math.round(shownF * 100)));
     c.setAttribute("aria-valuetext", time(shownF * n.dur) + " of " + time(n.dur));
-    paintWave(c, n.wave, f, hoverF, n.src === "soundcloud");
+    // Repaint only when the picture changes: the played part moved a pixel, the mouse moved, a new track.
+    const px = (x) => (x == null ? -1 : Math.round(x * c.clientWidth));
+    const key = [px(f), px(hoverF), c.clientWidth, n.wave.length, n.src, n.title].join("|");
+    if (key !== paintKey) { paintKey = key; paintWave(c, n.wave, f, hoverF, n.src === "soundcloud"); }
     const ht = view.querySelector(".hovert");
     ht.hidden = hoverF == null || !n.dur;
     if (!ht.hidden) { ht.textContent = time(hoverF * n.dur); ht.style.left = hoverF * c.clientWidth + "px"; }
@@ -299,6 +346,8 @@
       view.querySelectorAll(".coms img.on").forEach((e) => e.classList.remove("on"));
     }
   }
+  const ranges = new WeakMap();
+  const range = (w) => ranges.get(w) || (ranges.set(w, { lo: Math.min(...w), hi: Math.max(...w) }), ranges.get(w));
   // SoundCloud style: bars above a baseline with a fainter reflection below. Played part orange; under the mouse
   // the part up to the cursor lights up. Spotify (no waveform): a progress bar that grows on hover.
   function paintWave(c, wave, f, hf, sc) {
@@ -317,7 +366,7 @@
       return;
     }
     // Loud masters fill SoundCloud's waveform nearly to the top: stretch the range so the shape shows.
-    const lo = Math.min(...wave), hi = Math.max(...wave), span = hi - lo || 1;
+    const { lo, hi } = range(wave), span = hi - lo || 1;
     const base = 90, up = 86, down = 34, step = 3, bars = Math.floor(w / step);
     const top = g.createLinearGradient(0, base - up, 0, base);
     top.addColorStop(0, "#ff7a00"); top.addColorStop(1, "#ff3300");

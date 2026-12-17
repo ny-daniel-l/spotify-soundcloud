@@ -109,6 +109,7 @@ function connect(url) {
 }
 
 let xpuiSession = null; // Spotify's main page, while connected
+let tellNow = async () => {}; // pushes the player's state to Spotify's page now (also every 0.5 s)
 let inSpotifyPage = () => {}; // runs JS in it
 
 async function run() {
@@ -179,13 +180,14 @@ async function run() {
   inSpotifyPage = (expression) => xpuiSession && send("Runtime.evaluate", { expression }, xpuiSession).catch(() => {});
   // Tell Spotify's page what the invisible player is doing (the player bar, sc-bar.js, shows it).
   let telling = false;
-  const tell = setInterval(async () => {
+  tellNow = async () => {
     if (!engine || !xpuiSession || telling) return;
     telling = true;
     const s = await playerState().catch(() => null);
     telling = false;
     if (s) inSpotifyPage(`window.__scPlayerState = ${JSON.stringify(s)}; window.dispatchEvent(new Event("sc-player"))`);
-  }, 500);
+  };
+  const tell = setInterval(tellNow, 500);
   await new Promise((r) => (ws.onclose = r));
   clearInterval(tell);
   xpuiSession = null;
@@ -532,6 +534,8 @@ function onPlayerCommand(payload) {
   }
   const queued = Date.now();
   clicks = clicks.then(() => inEngine(PLAYER_COMMANDS[cmd](value)))
+    // Show the result at once, not at the next regular update (a click on SoundCloud's button takes effect quickly).
+    .then(() => new Promise((r) => setTimeout(r, 120))).then(() => tellNow())
     .then(() => Date.now() - queued > 2000 && log("player command slow", cmd, Date.now() - queued + "ms"))
     .catch((e) => log("player command failed", cmd, e.message));
 }
