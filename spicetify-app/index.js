@@ -27,6 +27,7 @@ const npvButton = (key) =>
 const npvOpen = () => (document.querySelector(".Root__right-sidebar")?.getBoundingClientRect().width || 0) > 100;
 
 function FullSite() {
+  const [rect, setRect] = react.useState(null);
   react.useEffect(() => {
     const f = scFrame();
     // SoundCloud needs the room: close the Now Playing panel while the tab is open, reopen it after.
@@ -39,9 +40,10 @@ function FullSite() {
       const r = view.getBoundingClientRect();
       const s = Math.min(1, r.width / MIN_WIDTH);
       Object.assign(f.style, {
-        left: r.left + "px", top: r.top + "px", width: r.width / s + "px", height: r.height / s + "px",
-        transform: `scale(${s})`, transformOrigin: "0 0", visibility: "visible",
+        left: r.left + "px", top: r.top + "px", width: r.width / s + "px", height: (r.height - BAR) / s + "px",
+        transform: `scale(${s})`, transformOrigin: "0 0", visibility: "visible", borderRadius: "8px 8px 0 0",
       });
+      setRect({ left: r.left, top: r.bottom - BAR, width: r.width });
     };
     place();
     const ro = new ResizeObserver(place);
@@ -54,7 +56,79 @@ function FullSite() {
       if (closed && !npvOpen()) npvButton("web-player.cinema-mode.peek.show.now-playing-view")?.click();
     };
   }, []);
-  return null;
+  return rect && h(MiniPlayer, { rect }); // position: fixed, laid over the frame's bottom edge
+}
+
+// --- Mini player: SoundCloud's sound comes from the helper's invisible player (Spotify can't play
+// most SoundCloud audio). The helper sends its state every second; buttons send commands back. ---
+const BAR = 72;
+const command = (cmd, value) => typeof window.__scPlayer === "function" && window.__scPlayer(JSON.stringify({ cmd, value }));
+const time = (s) => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "0:00");
+const icon = (name, size = 16) => h("svg", { viewBox: "0 0 16 16", width: size, height: size, fill: "currentColor", "aria-hidden": true,
+  dangerouslySetInnerHTML: { __html: Spicetify.SVGIcons[name] || "" } });
+
+function MiniPlayer({ rect }) {
+  const [s, setS] = react.useState(() => window.__scPlayerState && { ...window.__scPlayerState, at: Date.now() });
+  const [, tick] = react.useState(0);
+  const [vol, setVol] = react.useState(() => +(localStorage.getItem("soundcloud-tab:volume") ?? 1));
+  react.useEffect(() => {
+    const on = () => setS({ ...window.__scPlayerState, at: Date.now() });
+    window.addEventListener("sc-player", on);
+    const t = setInterval(() => tick((x) => x + 1), 250); // smooth progress between the helper's updates
+    command("volume", vol);
+    return () => { window.removeEventListener("sc-player", on); clearInterval(t); };
+  }, []);
+
+  // Spotify's view has will-change: transform, which makes position: fixed relative to it rather than the window:
+  // measure where the bar really landed and shift it by that offset.
+  const ref = react.useRef(null);
+  const [cb, setCb] = react.useState({ x: 0, y: 0 });
+  react.useLayoutEffect(() => {
+    const r = ref.current.getBoundingClientRect();
+    const x = Math.round(r.left - (rect.left - cb.x)), y = Math.round(r.top - (rect.top - cb.y));
+    if (x !== cb.x || y !== cb.y) setCb({ x, y });
+  });
+
+  const pos = s ? Math.min(s.duration || 0, s.position + (s.playing ? (Date.now() - s.at) / 1000 : 0)) : 0;
+  const frac = s?.duration ? pos / s.duration : 0;
+  const btn = (label, onClick, child, extra = {}) => h("button", { "aria-label": label, title: label, onClick, disabled: !s?.title,
+    style: { background: "none", border: 0, color: "var(--text-subdued, #b3b3b3)", cursor: "pointer", padding: 8, display: "flex", ...extra } }, child);
+  const toggle = () => { command("toggle"); s && setS({ ...s, position: pos, at: Date.now(), playing: !s.playing }); };
+
+  return h("div", { ref, style: { position: "fixed", left: rect.left - cb.x, top: rect.top - cb.y, width: rect.width, height: BAR, zIndex: 6,
+    display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr)", alignItems: "center", gap: 16, padding: "0 16px",
+    boxSizing: "border-box", background: "#181818", borderTop: "1px solid #282828", borderRadius: "0 0 8px 8px", color: "#fff" } },
+    // Now playing
+    h("div", { style: { display: "flex", alignItems: "center", gap: 12, minWidth: 0 } },
+      s?.artwork ? h("img", { src: s.artwork.replace("-t50x50", "-t120x120"), alt: "", width: 48, height: 48, style: { borderRadius: 4 } })
+        : h("div", { style: { width: 48, height: 48, borderRadius: 4, background: "#282828" } }),
+      h("div", { style: { minWidth: 0 } },
+        h("div", { style: { fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", cursor: s?.url ? "pointer" : "default" },
+          onClick: () => s?.url && (scFrame().src = s.url), title: s?.title }, s?.title || "Nothing playing from SoundCloud"),
+        h("div", { style: { fontSize: 12, color: "#b3b3b3", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, s?.artist || ""))),
+    // Controls and progress
+    h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: 4 } },
+      h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+        btn("Previous", () => command("prev"), icon("skip-back")),
+        btn(s?.playing ? "Pause" : "Play", toggle, icon(s?.playing ? "pause" : "play"),
+          { background: "#fff", color: "#000", borderRadius: "50%", width: 32, height: 32, padding: 0, alignItems: "center", justifyContent: "center" }),
+        btn("Next", () => command("next"), icon("skip-forward"))),
+      h("div", { style: { display: "flex", alignItems: "center", gap: 8, width: "100%", fontSize: 11, color: "#b3b3b3" } },
+        h("span", { style: { minWidth: 32, textAlign: "right" } }, time(pos)),
+        h("div", { role: "slider", "aria-label": "Position", "aria-valuemin": 0, "aria-valuemax": Math.round(s?.duration || 0), "aria-valuenow": Math.round(pos),
+          tabIndex: 0, style: { flex: 1, height: 12, display: "flex", alignItems: "center", cursor: "pointer" },
+          onClick: (e) => { const r = e.currentTarget.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+            command("seek", f); s && setS({ ...s, position: f * s.duration, at: Date.now() }); },
+          onKeyDown: (e) => { if (!s?.duration || !/Arrow(Left|Right)/.test(e.key)) return; const f = Math.max(0, Math.min(1, frac + (e.key === "ArrowRight" ? 0.05 : -0.05)));
+            command("seek", f); setS({ ...s, position: f * s.duration, at: Date.now() }); } },
+          h("div", { style: { flex: 1, height: 4, borderRadius: 2, background: "#4d4d4d", overflow: "hidden" } },
+            h("div", { style: { width: frac * 100 + "%", height: "100%", background: "#fff" } }))),
+        h("span", { style: { minWidth: 32 } }, time(s?.duration)))),
+    // Volume
+    h("div", { style: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, color: "#b3b3b3" } },
+      icon("volume"),
+      h("input", { type: "range", min: 0, max: 1, step: 0.01, value: vol, "aria-label": "SoundCloud volume", style: { width: 100, accentColor: "#fff" },
+        onChange: (e) => { const v = +e.target.value; setVol(v); localStorage.setItem("soundcloud-tab:volume", v); command("volume", v); } })));
 }
 
 // --- Fallback: embed player for pasted links (works without the helper) ---

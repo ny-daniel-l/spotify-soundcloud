@@ -18,6 +18,11 @@ The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, ne
   closes by itself and the tab reloads signed in (the helper copies SoundCloud's login cookies into Spotify).
   Email + password sign-in works directly in the tab. The Edge window uses its own profile in
   `%LOCALAPPDATA%\spotify-soundcloud\login-browser` (delete that folder to forget that login).
+- **Playing music:** Spotify's built-in browser can't decode most SoundCloud audio (AAC, and the DRM-protected tracks).
+  So the sound comes from an invisible Microsoft Edge (headless, same profile as the sign-in) that the helper starts
+  and stops together with Spotify. Play buttons in the tab (`play-intercept.js`) send the track or playlist there,
+  and the bar at the bottom of the tab shows and controls it (play/pause, previous, next, seek, volume).
+  Clicking the title opens that track in the tab.
 - If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
 
 ## After a Spotify update
@@ -30,6 +35,7 @@ Run `spicetify backup apply` (as for all of Spicetify).
 
 ## Good to know
 - While Spotify runs with the debug port, other programs on this PC can control Spotify (it is local only, not reachable from the internet).
-  The same goes for the Edge sign-in window (port 9224) while it is open.
+  The same goes for the Edge sign-in window (port 9224) while it is open, and the invisible player (port 9225) while Spotify runs.
 - Log: `helper.log` in this folder (cleared on each start).
-- Tests: `node test\headers.test.js`. The other files in `test\` are tools for checking Spotify while it runs.
+- Tests: `node test\headers.test.js`. With Spotify and the helper running (and signed in): `node test\player.test.js`,
+  `node test\miniplayer.test.js` (these play music). The other files in `test\` are tools for checking Spotify while it runs.

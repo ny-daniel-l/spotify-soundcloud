@@ -1,4 +1,4 @@
-// Lets soundcloud.com load inside Spotify (for the Spicetify "soundcloud" custom app).
+﻿// Lets soundcloud.com load inside Spotify (for the Spicetify "soundcloud" custom app).
 // Works through Spotify's local debug port: removes SoundCloud's anti-embed header, fixes its cookies
 // for the embedded frame, and restarts a freshly started Spotify once so it has the port.
 // Runs hidden at login (HKCU Run key "SoundCloudInSpotify"). See README.md.
@@ -106,6 +106,8 @@ function connect(url) {
   });
 }
 
+let xpuiSession = null; // Spotify's main page, while connected
+
 async function run() {
   const { ws, send } = await connect(await browserWs());
   const patterns = [{ urlPattern: "*soundcloud.com*", resourceType: "Document", requestStage: "Request" }];
@@ -116,7 +118,7 @@ async function run() {
       send("Page.enable", {}, sessionId)
         .then(() => send("Page.addScriptToEvaluateOnNewDocument", { source: COOKIE_PATCH + POPUP_PATCH + PLAY_INTERCEPT + HELPER_MARK }, sessionId)),
       // Without Runtime.enable the bindings only reach frames that already exist.
-      send("Runtime.enable", {}, sessionId).then(() => Promise.all(["__scLogin", "__scPlay"].map((name) => send("Runtime.addBinding", { name }, sessionId)))),
+      send("Runtime.enable", {}, sessionId).then(() => Promise.all(["__scLogin", "__scPlay", "__scPlayer"].map((name) => send("Runtime.addBinding", { name }, sessionId)))),
       send("Runtime.evaluate", { expression: HELPER_MARK }, sessionId),
       // SoundCloud's service worker would serve its pages without passing through here.
       send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, sessionId)
@@ -130,12 +132,14 @@ async function run() {
       // Workers can't intercept requests; just let them start.
       if (type !== "page" && type !== "iframe") return void send("Runtime.runIfWaitingForDebugger", {}, msg.params.sessionId).catch(() => {});
       log("attached", type, url);
+      if (type === "page" && url.startsWith("https://xpui.app.spotify.com")) xpuiSession = msg.params.sessionId;
       return void watch(msg.params.sessionId);
     }
     // Re-mark after every load: on startup we can attach just before Spotify's page is replaced.
     if (msg.method === "Page.loadEventFired") return void send("Runtime.evaluate", { expression: HELPER_MARK }, msg.sessionId).catch(() => {});
     if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scLogin") return void browserLogin();
     if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scPlay") return void onPlayClick(msg.params.payload);
+    if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scPlayer") return void onPlayerCommand(msg.params.payload);
     if (msg.method !== "Fetch.requestPaused") return;
     const p = msg.params;
     const s = msg.sessionId;
@@ -161,7 +165,15 @@ async function run() {
   }
   log("connected to Spotify, SoundCloud embedding enabled");
   startEngine();
+  // Tell Spotify's page what the invisible player is doing (the tab's mini player shows it).
+  const tell = setInterval(async () => {
+    if (!engine || !xpuiSession) return;
+    const s = await playerState().catch(() => null);
+    if (s) send("Runtime.evaluate", { expression: `window.__scPlayerState = ${JSON.stringify(s)}; window.dispatchEvent(new Event("sc-player"))` }, xpuiSession).catch(() => {});
+  }, 1000);
   await new Promise((r) => (ws.onclose = r));
+  clearInterval(tell);
+  xpuiSession = null;
   log("Spotify closed");
   engineWanted = false;
   await stopEngine();
@@ -299,9 +311,14 @@ function startEngine() {
 }
 
 // SoundCloud's audio elements aren't always in the page; remember every one that plays.
+// The volume chosen in Spotify's mini player is applied to every track SoundCloud starts.
 const MEDIA_HOOK = `window.__media = [];
 const __play = HTMLMediaElement.prototype.play;
-HTMLMediaElement.prototype.play = function () { if (!__media.includes(this)) __media.push(this); return __play.apply(this, arguments); };`;
+HTMLMediaElement.prototype.play = function () {
+  if (!__media.includes(this)) __media.push(this);
+  if (typeof window.__vol === "number") this.volume = window.__vol;
+  return __play.apply(this, arguments);
+};`;
 
 // Clicks the big play button of the track page at \`path\` (newer track pages put it in an inner frame).
 const clickHeroPlay = (path) => `(() => {
@@ -310,8 +327,9 @@ const clickHeroPlay = (path) => `(() => {
   const docs = [document.querySelector("iframe.webiIframe")?.contentDocument, document].filter(Boolean);
   for (const d of docs) {
     const b = [...d.querySelectorAll("button, a")].find((b) =>
-      /^(play|abspielen)$/i.test(b.getAttribute("aria-label") || b.title || "") && b.getBoundingClientRect().width >= 40);
-    if (b) { b.click(); return true; }
+      /^(play|pause|abspielen|pausieren)$/i.test(b.getAttribute("aria-label") || b.title || "") && b.getBoundingClientRect().width >= 40);
+    // The page's big button already says pause: this item is playing, leave it alone.
+    if (b) { if (/^(play|abspielen)$/i.test(b.getAttribute("aria-label") || b.title || "")) b.click(); return true; }
   }
   return false;
 })()`;
@@ -354,6 +372,32 @@ async function playerPlayTrack(url) {
 }
 const playerState = () => inEngine(PLAYER_STATE);
 const playerToggle = () => inEngine(`document.querySelector(".playControls__play")?.click()`);
+
+// Commands from the mini player in Spotify's SoundCloud tab (binding __scPlayer).
+const PLAYER_COMMANDS = {
+  toggle: () => `document.querySelector(".playControls__play")?.click()`,
+  next: () => `document.querySelector(".skipControl__next")?.click()`,
+  prev: () => `document.querySelector(".skipControl__previous")?.click()`,
+  // SoundCloud keeps its own idea of the position, so seek through its progress bar, not the audio element.
+  seek: (f) => `(() => {
+    const w = document.querySelector(".playbackTimeline__progressWrapper");
+    if (!w) return false;
+    const r = w.getBoundingClientRect(), x = r.left + r.width * ${f}, y = r.top + r.height / 2;
+    for (const type of ["mousedown", "mouseup", "click"]) w.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+    return true;
+  })()`,
+  volume: (v) => `window.__vol = ${v}; (window.__media || []).forEach((m) => (m.volume = ${v}))`,
+};
+// The binding is callable from any page in Spotify: accept only known commands and numbers in 0..1.
+function onPlayerCommand(payload) {
+  let cmd, value;
+  try { ({ cmd, value } = JSON.parse(payload)); } catch {}
+  const needsValue = cmd === "seek" || cmd === "volume";
+  if (!Object.hasOwn(PLAYER_COMMANDS, cmd) || (needsValue && !(typeof value === "number" && value >= 0 && value <= 1))) {
+    return log("player command ignored:", String(payload).slice(0, 80));
+  }
+  clicks = clicks.then(() => inEngine(PLAYER_COMMANDS[cmd](value))).catch((e) => log("player command failed", cmd, e.message));
+}
 
 // Any page in Spotify can call the binding: only real SoundCloud track/playlist links get played.
 const isItemUrl = (u) => typeof u === "string" && /^https:\/\/soundcloud\.com\/[^/?#]+\/[^/?#]+(\/[^/?#]+)?$/.test(u);
@@ -448,4 +492,4 @@ async function main() {
 }
 
 module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin,
-  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl };
+  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl, inEngine };
