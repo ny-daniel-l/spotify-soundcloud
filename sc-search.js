@@ -68,6 +68,7 @@
   function placeSwitch() {
     const host = document.querySelector(".main-globalNav-searchInputSection");
     if (!host || host.contains(switcher)) return;
+    if (switcher) return void host.appendChild(switcher); // Spotify redrew its search area: the same switch goes back
     switcher = document.createElement("div");
     switcher.id = "sc-search-mode";
     switcher.innerHTML = `<button aria-haspopup="menu" aria-expanded="false"></button><div role="menu" hidden aria-label="Search in"></div>`;
@@ -247,8 +248,9 @@
   const onType = (e) => { if (e.target?.matches?.('input[aria-controls="search-dropdown"]')) setTimeout(updateSuggest, 0); };
   document.addEventListener("input", onType, true);
   document.addEventListener("focusin", onType, true);
-  const navMo = new MutationObserver(() => setTimeout(updateSuggest, 0));
-  const watchNav = setInterval(() => { const n = document.querySelector(".main-globalNav-searchSection"); if (n) { navMo.observe(n, { childList: true, subtree: true }); clearInterval(watchNav); } }, 500);
+  const navMo = new MutationObserver(() => { placeSwitch(); updateSuggest(); }); // Spotify redraws the search area: put the switch back at once
+  const navNow = () => { const n = document.querySelector(".main-globalNav-searchSection"); if (n) navMo.observe(n, { childList: true, subtree: true }); return !!n; };
+  const watchNav = navNow() ? 0 : setInterval(() => navNow() && clearInterval(watchNav), 500);
   stops.push(() => document.removeEventListener("input", onType, true), () => document.removeEventListener("focusin", onType, true),
     () => navMo.disconnect(), () => clearInterval(watchNav), () => { suggest?.remove(); document.getElementById("search-dropdown")?.classList.remove("sc-only"); });
 
@@ -258,7 +260,7 @@
   let pendingCheck = 0;
   const mo = new MutationObserver(() => { clearTimeout(pendingCheck); pendingCheck = setTimeout(update, 150); });
   const watchMain = () => { const main = document.querySelector(".Root__main-view"); if (main) mo.observe(main, { childList: true, subtree: true }); return !!main; };
-  const tryWatch = setInterval(() => { if (watchMain()) clearInterval(tryWatch); }, 500);
+  const tryWatch = watchMain() ? 0 : setInterval(() => { if (watchMain()) clearInterval(tryWatch); }, 500);
   const tick = setInterval(update, 1000);
   stops.push(() => mo.disconnect(), () => clearInterval(tryWatch), () => clearInterval(tick), () => { section?.remove(); showSpotifyResults(true); markSpotifySongs(false); });
   update();
