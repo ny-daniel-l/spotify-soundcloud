@@ -84,7 +84,14 @@ track**: big cover, like, plays and likes, **about the artist** and
 **related tracks** you can play with one click.
 
 </td>
-<td></td>
+<td valign="top">
+
+### 🖥 Big view
+The button at the top right of that panel opens a **big view**: huge cover,
+blurred background and the track's **waveform**, live in orange, click to
+seek. It stays open when Spotify takes over and shows Spotify's song.
+
+</td>
 <td></td>
 </tr>
 </table>
@@ -124,6 +131,8 @@ flowchart LR
   Click a row to play it, or the title to open it in the tab. SoundCloud's own search field in the tab is hidden.
 - **Now Playing panel.** [`sc-panel.js`](sc-panel.js) lies over Spotify's Now Playing panel while SoundCloud is active;
   the helper gets the track, its uploader and related tracks from SoundCloud's API through the invisible player.
+- **Big view.** [`sc-big.js`](sc-big.js) draws the waveform (SoundCloud's own samples, fetched with the track
+  details) on a canvas; with Spotify active it shows Spotify's song and controls Spotify.
 - **Signing in.** Email + password sign-in works directly in the tab. The Edge sign-in window uses its own profile
   in `%LOCALAPPDATA%\spotify-soundcloud\login-browser` (delete that folder to forget that login). The helper
   copies SoundCloud's login cookies into Spotify.

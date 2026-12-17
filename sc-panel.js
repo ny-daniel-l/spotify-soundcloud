@@ -67,6 +67,7 @@
       panel.setAttribute("role", "complementary");
       panel.setAttribute("aria-label", "SoundCloud now playing");
       panel.onclick = (e) => {
+        if (e.target.closest(".big-btn")) return window.__scBigOpen?.();
         const go = e.target.closest("[data-open]");
         if (go) return window.__scOpenInTab?.(go.dataset.open);
         if (e.target.closest(".like")) return window.__scPlayer?.(JSON.stringify({ cmd: "like" }));
@@ -89,9 +90,10 @@
     // Until the details arrive: what the player already knows.
     const v = t || (now?.pending ? { title: "Loading…", artist: "" } : { title: st.title || "", artist: st.artist || "", url: st.url, artwork: (st.artwork || "").replace(/-t\d+x\d+\./, "-t500x500.") });
     panel.classList.toggle("loading", !t && !failed);
+    window.__scTrackInfo = t; // sc-big.js shows its waveform and numbers
     const scroll = panel.scrollTop;
     panel.innerHTML = `
-      <div class="head">${SC_LOGO(14)}<b>${esc(v.title)}</b></div>
+      <div class="head">${SC_LOGO(14)}<b>${esc(v.title)}</b><button class="big-btn" aria-label="Open big view" title="Big view">${icon("fullscreen", 16)}</button></div>
       ${v.artwork ? `<img class="cover" src="${esc(v.artwork)}" alt="">` : `<div class="cover"></div>`}
       <div class="name">
         <div style="min-width:0">

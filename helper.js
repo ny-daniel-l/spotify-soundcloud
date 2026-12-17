@@ -34,7 +34,7 @@ const POPUP_PATCH = `\nif (/(^|\\.)soundcloud\\.com$/.test(location.hostname) &&
 // Sends play/pause clicks in SoundCloud frames to the invisible player (binding __scPlay).
 const PLAY_INTERCEPT = "\n" + require("fs").readFileSync(require("path").join(__dirname, "play-intercept.js"), "utf8");
 
-const SC_BAR = ["sc-bar.js", "sc-search.js", "sc-panel.js"].map((f) => require("fs").readFileSync(require("path").join(__dirname, f), "utf8")).join("\n;\n");
+const SC_BAR = ["sc-bar.js", "sc-search.js", "sc-panel.js", "sc-big.js"].map((f) => require("fs").readFileSync(require("path").join(__dirname, f), "utf8")).join("\n;\n");
 
 // Tells the SoundCloud tab in Spotify that the full site can load.
 const HELPER_MARK = `\nif (location.hostname === "xpui.app.spotify.com") window.__scHelper = true;`;
@@ -469,9 +469,16 @@ async function scInfo(url) {
     scApi(`/tracks/${t.id}/related`, { limit: 10 }).catch(() => ({ collection: [] })),
   ]);
   const big = (img) => (img || "").replace("-large.", "-t500x500.");
+  // The waveform as SoundCloud draws it: 1800 heights, averaged down to 300 values 0..1 for the big view.
+  const wave = !/^https:\/\/wave\.sndcdn\.com\//.test(t.waveform_url || "") ? [] : await inEngine(`fetch(${JSON.stringify(String(t.waveform_url || ""))}).then((r) => r.json()).then((w) => {
+    const s = w.samples || [], n = 300, out = [];
+    for (let i = 0; i < n; i++) { const part = s.slice(Math.floor(i * s.length / n), Math.floor((i + 1) * s.length / n)); out.push(part.length ? part.reduce((a, b) => a + b, 0) / part.length / (w.height || 140) : 0); }
+    return s.length ? out.map((v) => Math.round(v * 1000) / 1000) : [];
+  }).catch(() => [])`).catch(() => []);
   return {
     ...trackOf(t), artwork: big(t.artwork_url || u.avatar_url),
     plays: t.playback_count ?? null, likes: t.likes_count ?? null, reposts: t.reposts_count ?? null, comments: t.comment_count ?? null,
+    waveform: wave,
     genre: t.genre || "", created: t.release_date || t.display_date || t.created_at || "",
     user: { name: u.username || "", url: u.permalink_url || "", avatar: big(u.avatar_url), followers: u.followers_count ?? null,
       description: (u.description || "").slice(0, 600), city: u.city || "", verified: !!u.verified },
