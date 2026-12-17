@@ -58,9 +58,13 @@
     #sc-big .ctrl .play:hover { color: #000; }
     #sc-big .ctrl .on { color: var(--sc-accent); }
     #sc-big .like { position: absolute; right: 100px; }
-    #sc-big .ctrl .coms-btn { position: absolute; left: 48px; border-radius: 16px; gap: 8px; padding: 6px 12px; font-size: 13px; font-weight: 700; }
-    #sc-big .ctrl .coms-btn[aria-pressed=true] { color: #ff7a33; }
-    #sc-big .ctrl .coms-btn[aria-pressed=false] span { text-decoration: line-through; }
+    #sc-big .ctrl .coms-btn { position: absolute; left: 44px; width: 40px; height: 40px; }
+    #sc-big .ctrl .coms-btn[aria-pressed=true] { color: #ff5500; }
+    #sc-big .ctrl .coms-btn[aria-pressed=true]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; }
+    /* Spotify not focused: only cover, title and waveform stay; the controls fade away. */
+    #sc-big .ctrl, #sc-big .times, #sc-big .hovert { transition: opacity .5s ease; }
+    #sc-big.calm .ctrl, #sc-big.calm .times { opacity: 0; pointer-events: none; }
+    #sc-big.calm .hovert { opacity: 0; }
     #sc-big.no-coms .coms, #sc-big.no-coms .bubble, #sc-big.src-spotify .coms-btn { display: none !important; }
     #sc-big .like.on { color: var(--sc-accent); }
     #sc-panel .big-btn { margin-left: auto; background: none; border: 0; color: #b3b3b3; cursor: pointer; padding: 8px; display: inline-flex; border-radius: 50%; }
@@ -105,7 +109,7 @@
       <div class="mid"><img class="cover" alt=""><div class="info"><div class="src"></div><div class="title"></div><div class="artist"></div><div class="stats"></div></div></div>
       <div class="bottom"><div class="wave"><canvas aria-label="Seek" role="slider" tabindex="0"></canvas><div class="coms"></div><div class="hovert" hidden></div><div class="bubble" hidden></div></div><div class="times"><span class="t1"></span><span class="t2"></span></div>
         <div class="ctrl">
-          <button class="coms-btn" aria-pressed="true" title="Show comments on the waveform"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M2 2.5h12v8H7l-3 3v-3H2z"/></svg><span>Comments</span></button>
+          <button class="coms-btn" aria-pressed="true" aria-label="Comments on the waveform"><svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H8l-3 2.5v-2.5H2.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M5 6.5h6M5 8.75h4"/></svg></button>
           <button class="shuffle" aria-label="Shuffle">${icon("shuffle", 20)}</button>
           <button class="prev" aria-label="Previous">${icon("skip-back", 24)}</button>
           <button class="play" aria-label="Play"></button>
@@ -118,7 +122,7 @@
     const act = (sc, sp) => () => (window.__scNow ? sc() : sp());
     $(".close").onclick = close;
     // The setting: comments on the waveform on or off (remembered).
-    const paintComs = () => { view.classList.toggle("no-coms", !showComs()); $(".coms-btn").setAttribute("aria-pressed", String(showComs())); $(".coms-btn").title = (showComs() ? "Hide" : "Show") + " comments on the waveform"; };
+    const paintComs = () => { view.classList.toggle("no-coms", !showComs()); $(".coms-btn").setAttribute("aria-pressed", String(showComs())); $(".coms-btn").title = (showComs() ? "Hide" : "Show") + " comments"; };
     $(".coms-btn").onclick = () => { localStorage.setItem(COMS_KEY, showComs() ? "off" : "on"); paintComs(); };
     paintComs();
     $(".play").onclick = act(() => scCmd("toggle"), () => P()?.togglePlay());
@@ -138,11 +142,28 @@
     };
     document.body.appendChild(view);
     titlebar(false);
+    calm(!document.hasFocus());
     lastKey = "";
     draw();
     $(".close").focus();
   }
-  function close() { view?.remove(); view = null; titlebar(true); clearTimeout(barTimer); }
+  function close() { view?.remove(); view = null; titlebar(true); clearTimeout(barTimer); clearTimeout(calmTimer); }
+
+  // Calm: with Spotify in the background the controls fade out; a mouse moving over the view brings them back
+  // for a moment, focusing Spotify brings them back for good.
+  let calmTimer = 0;
+  const calm = (on) => view?.classList.toggle("calm", on);
+  const onBlur = () => calm(true), onFocus = () => { clearTimeout(calmTimer); calm(false); };
+  const onWake = () => {
+    if (!view || document.hasFocus()) return;
+    calm(false);
+    clearTimeout(calmTimer);
+    calmTimer = setTimeout(() => !document.hasFocus() && calm(true), 2500);
+  };
+  addEventListener("blur", onBlur);
+  addEventListener("focus", onFocus);
+  document.addEventListener("pointermove", onWake, true);
+  stops.push(() => removeEventListener("blur", onBlur), () => removeEventListener("focus", onFocus), () => document.removeEventListener("pointermove", onWake, true));
 
   // Spotify's window buttons (minimize, maximize, close) would sit on the big view: hide them while it's open.
   // Resting the mouse at the very top brings them back; moving away hides them again.
