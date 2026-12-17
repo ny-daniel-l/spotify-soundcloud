@@ -206,7 +206,7 @@ Run `spicetify backup apply` (as for all of Spicetify).
 - **Not there yet:** autoplay of a SoundCloud queue inside Spotify's own queue. SoundCloud continues with its own
   next track.
 - **Log:** `helper.log` in this folder (cleared on each start).
-- **Tests:** `node test\headers.test.js`. With Spotify and the helper running (and signed in):
+- **Tests:** `node test\headers.test.js` and `powershell -ExecutionPolicy Bypass -File test\volume-sync.test.ps1`. With Spotify and the helper running (and signed in):
   `node test\player.test.js`, `node test\miniplayer.test.js`, `node test\onebar.test.js`
   (these play music, so pause Spotify first). The other files in [`test/`](test) are tools for checking Spotify
   while it runs.
