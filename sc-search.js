@@ -22,6 +22,8 @@
   const style = document.createElement("style");
   style.textContent = `
     #sc-search-mode { position: absolute; left: calc(100% + 8px); top: 4px; height: 40px; z-index: 10; } /* above the SoundCloud frame (5) */
+    /* Spotify's top 60px are a window-drag strip (.body-drag-top): without this, Windows takes the click as a window drag */
+    #sc-search-mode, #sc-search-mode * { app-region: no-drag; }
     #sc-search-mode > button { height: 40px; min-width: 56px; padding: 0 12px; border: 0; border-radius: 20px; cursor: pointer;
       background: #1f1f1f; color: #b3b3b3; display: flex; align-items: center; gap: 6px; }
     #sc-search-mode > button:hover { background: #2a2a2a; color: #fff; }
