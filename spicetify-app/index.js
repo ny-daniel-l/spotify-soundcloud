@@ -16,7 +16,8 @@ function scFrame() {
     f.src = HOME;
     f.allow = "autoplay; encrypted-media; clipboard-write";
     f.style.cssText = "position:fixed;border:0;border-radius:8px;z-index:5;visibility:hidden;background:#121212";
-    document.body.appendChild(f);
+    // Inside Spotify's own layer (not on top of it), so Spotify's menus, like the search dropdown, stay above it.
+    (document.querySelector(".Root")?.parentElement || document.body).appendChild(f);
   }
   return f;
 }

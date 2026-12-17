@@ -21,6 +21,9 @@ html, body, .header, .l-container.l-content { background-color: #121212 !importa
 ::-webkit-scrollbar-thumb:hover { background: hsla(0, 0%, 100%, .5); }
 ::-webkit-scrollbar-button { display: none; }
 
+/* Spotify's search field searches SoundCloud too; SoundCloud's own (squeezed) field isn't needed. */
+.header__search { visibility: hidden !important; }
+
 /* Sound comes from the helper's invisible player, so SoundCloud's own player bar here would show nothing useful. */
 .playControls { display: none !important; }
 

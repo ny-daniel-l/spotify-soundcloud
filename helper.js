@@ -34,7 +34,7 @@ const POPUP_PATCH = `\nif (/(^|\\.)soundcloud\\.com$/.test(location.hostname) &&
 // Sends play/pause clicks in SoundCloud frames to the invisible player (binding __scPlay).
 const PLAY_INTERCEPT = "\n" + require("fs").readFileSync(require("path").join(__dirname, "play-intercept.js"), "utf8");
 
-const SC_BAR = require("fs").readFileSync(require("path").join(__dirname, "sc-bar.js"), "utf8");
+const SC_BAR = ["sc-bar.js", "sc-search.js"].map((f) => require("fs").readFileSync(require("path").join(__dirname, f), "utf8")).join("\n;\n");
 
 // Tells the SoundCloud tab in Spotify that the full site can load.
 const HELPER_MARK = `\nif (location.hostname === "xpui.app.spotify.com") window.__scHelper = true;`;
@@ -121,7 +121,7 @@ async function run() {
       send("Page.enable", {}, sessionId)
         .then(() => send("Page.addScriptToEvaluateOnNewDocument", { source: COOKIE_PATCH + POPUP_PATCH + PLAY_INTERCEPT + HELPER_MARK }, sessionId)),
       // Without Runtime.enable the bindings only reach frames that already exist.
-      send("Runtime.enable", {}, sessionId).then(() => Promise.all(["__scLogin", "__scPlay", "__scPlayer"].map((name) => send("Runtime.addBinding", { name }, sessionId)))),
+      send("Runtime.enable", {}, sessionId).then(() => Promise.all(["__scLogin", "__scPlay", "__scPlayer", "__scSearch"].map((name) => send("Runtime.addBinding", { name }, sessionId)))),
       send("Runtime.evaluate", { expression: HELPER_MARK }, sessionId),
       // SoundCloud's service worker would serve its pages without passing through here.
       send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, sessionId)
@@ -150,6 +150,7 @@ async function run() {
     if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scLogin") return void browserLogin();
     if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scPlay") return void onPlayClick(msg.params.payload);
     if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scPlayer") return void onPlayerCommand(msg.params.payload);
+    if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scSearch") return void onSearch(msg.params.payload);
     if (msg.method !== "Fetch.requestPaused") return;
     const p = msg.params;
     const s = msg.sessionId;
@@ -303,7 +304,8 @@ function startEngine() {
       // A player left over from an earlier helper is reused instead of starting a second one.
       const running = await fetch(`http://127.0.0.1:${ENGINE_PORT}/json/version`).then(() => true, () => false);
       if (!running) spawn(edgeExe(), ["--headless=new", `--user-data-dir=${LOGIN_PROFILE}`, `--remote-debugging-port=${ENGINE_PORT}`,
-        ...EDGE_QUIET, "--autoplay-policy=no-user-gesture-required", "about:blank"], { stdio: "ignore" });
+        // detached: its own console, so restarting the helper doesn't end the player (and the music) with it.
+        ...EDGE_QUIET, "--autoplay-policy=no-user-gesture-required", "about:blank"], { stdio: "ignore", detached: true, windowsHide: true }).unref();
       const cdp = await edgeCdp(ENGINE_PORT);
       const page = (await cdp.send("Target.getTargets")).targetInfos.find((t) => t.type === "page");
       const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
@@ -431,6 +433,36 @@ async function playerPlayTrack(url) {
 const playerState = () => inEngine(PLAYER_STATE);
 const playerToggle = () => inEngine(`document.querySelector(".playControls__play")?.click()`);
 
+// Searches SoundCloud for tracks, as soundcloud.com does, from the signed-in player (the login never leaves it).
+async function scSearch(q, limit = 20) {
+  const res = await inEngine(`(async () => {
+    // The web app's id, as its own requests use it (it can change; the known one is the fallback).
+    const fromPage = performance.getEntriesByType("resource").map((e) => e.name)
+      .find((n) => n.startsWith("https://api-v2.soundcloud.com/") && n.includes("client_id="));
+    const clientId = (fromPage && new URL(fromPage).searchParams.get("client_id")) || "QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k";
+    const token = document.cookie.match(/(?:^|; )oauth_token=([^;]+)/)?.[1];
+    const url = "https://api-v2.soundcloud.com/search/tracks?" + new URLSearchParams({ q: ${JSON.stringify(q)}, limit: ${limit}, client_id: clientId });
+    const r = await fetch(url, { headers: token ? { Authorization: "OAuth " + token } : {} });
+    if (!r.ok) return { error: r.status };
+    return { tracks: ((await r.json()).collection || []).map((t) => ({
+      title: t.title, artist: t.publisher_metadata?.artist || t.user?.username || "", url: t.permalink_url,
+      artwork: t.artwork_url || t.user?.avatar_url || "", duration: Math.round((t.full_duration || t.duration || 0) / 1000),
+      preview: t.policy === "SNIP", // only a 30 s preview without SoundCloud Go+
+    })) };
+  })()`);
+  if (res.error) throw new Error("SoundCloud search failed: HTTP " + res.error);
+  return res.tracks.filter((t) => isItemUrl(t.url));
+}
+
+// Spotify's search field asks (sc-search.js): answer with SoundCloud tracks, or an error the page shows.
+async function onSearch(payload) {
+  let id, q;
+  try { ({ id, q } = JSON.parse(payload)); } catch {}
+  if (!Number.isInteger(id) || typeof q !== "string" || !q.trim() || q.length > 200) return log("search ignored:", String(payload).slice(0, 120));
+  const res = await scSearch(q).then((tracks) => ({ tracks }), (e) => (log("search failed", e.message), { error: true }));
+  inSpotifyPage(`window.__scSearchDone?.(${id}, ${JSON.stringify(res)})`);
+}
+
 // Commands from the mini player in Spotify's SoundCloud tab (binding __scPlayer).
 const PLAYER_COMMANDS = {
   toggle: () => `document.querySelector(".playControls__play")?.click()`,
@@ -471,11 +503,25 @@ let clicks = Promise.resolve();
 // A play button in Spotify's SoundCloud tab was clicked: the same item again pauses/resumes, another one plays.
 function onPlayClick(payload) {
   clicks = clicks.then(async () => {
-    let url;
-    try { url = JSON.parse(payload).url; } catch {}
-    if (!isItemUrl(url)) return log("play click ignored:", String(payload).slice(0, 120));
+    let url, seek;
+    try { ({ url, seek } = JSON.parse(payload)); } catch {}
+    const badSeek = seek !== undefined && !(typeof seek === "number" && seek >= 0 && seek <= 1);
+    if (!isItemUrl(url) || badSeek) return log("play click ignored:", String(payload).slice(0, 120));
     try {
       const now = await playerState();
+      // A click on a track's waveform: jump there; if another track plays, start this one there.
+      if (seek !== undefined) {
+        const same = !!now.url && new URL(now.url).pathname === new URL(url).pathname;
+        if (!same) {
+          lastItem = url;
+          inSpotifyPage(`window.__scStarting?.(${JSON.stringify(url)})`);
+          await playerPlayTrack(url);
+        } else if (!now.playing) {
+          inSpotifyPage("window.__scStarting?.()");
+          await playerToggle();
+        }
+        return void (await inEngine(PLAYER_COMMANDS.seek(seek)));
+      }
       if (url === lastItem && now.title) {
         if (!now.playing) inSpotifyPage("window.__scStarting?.()");
         return void (await playerToggle());
@@ -566,4 +612,4 @@ async function main() {
 }
 
 module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin,
-  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl, inEngine, isPlaying };
+  startEngine, playerPlayTrack, playerState, playerToggle, isItemUrl, inEngine, isPlaying, scSearch };

@@ -27,6 +27,11 @@ The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, ne
   (`sc-bar.js`, put into Spotify's page by the helper): play/pause, previous, next, seek, shuffle, repeat, like,
   and Spotify's volume, which SoundCloud follows. Clicking the title opens the track big in the SoundCloud tab.
 - SoundCloud links that would open a new window open in the tab instead (Spotify would hand them to your browser).
+- **Waveform:** on a track page in the tab, the played part of the waveform turns orange; clicking it seeks the player.
+- **One search:** Spotify's search field also searches SoundCloud (`sc-search.js`; the helper asks SoundCloud's search
+  through the signed-in invisible player). A switch right of the search field picks Spotify + SoundCloud, Spotify only or
+  SoundCloud only. SoundCloud tracks show under the filter chips with an orange cloud, Spotify songs get a green mark.
+  Click a row to play it, the title to open it in the tab. SoundCloud's own search field in the tab is hidden.
 - If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
 
 ## After a Spotify update

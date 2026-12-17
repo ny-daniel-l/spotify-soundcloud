@@ -45,6 +45,7 @@
 
   // The helper calls this as soon as a SoundCloud play button is clicked: switch now, not when the sound starts.
   // With the clicked track or playlist, the bar shows "Loading" until exactly that plays (not the previous track).
+  window.__scOpenInTab = openInTab; // the SoundCloud results on Spotify's search page use it too
   window.__scStarting = (url) => {
     active = "soundcloud";
     scPausedByUs = 0;
@@ -55,7 +56,7 @@
   // Is the clicked track, or a track of the clicked playlist (its link carries the playlist), playing?
   const isPending = (s) => !!s?.playing && !!s.url && (new URL(s.url).pathname === pending.path ||
     (pending.path.includes("/sets/") && decodeURIComponent(s.url).includes(pending.path.split("/").pop())));
-  stops.push(() => delete window.__scStarting);
+  stops.push(() => delete window.__scStarting, () => delete window.__scOpenInTab);
   function seekTo(f) {
     f = Math.max(0, Math.min(1, f));
     cmd("seek", f);
@@ -196,6 +197,9 @@
   const onState = () => {
     const s = window.__scPlayerState;
     if (!s?.title) return; // the player is between pages: keep showing what we have
+    // The tab shows the progress on the track's waveform (play-intercept.js).
+    document.getElementById("sc-frame")?.contentWindow?.postMessage(
+      { scState: { url: s.url, position: s.position, duration: s.duration, playing: s.playing } }, "https://soundcloud.com");
     if (pending && (isPending(s) || Date.now() - pending.since > 15000)) pending = null;
     if (!s.playing) scPausedByUs = 0; // our pause arrived
     const started = s.playing && !sc?.playing && !(scPausedByUs && Date.now() - scPausedByUs < 3000);
@@ -237,7 +241,7 @@
 
   // SoundCloud plays at Spotify's volume: on Spotify's volume event, and a slow check in case one is missed.
   const syncVolume = () => window.Spicetify?.Platform?.PlaybackAPI?.getVolume().then((v) => {
-    if (typeof v === "number" && v !== volume) { volume = v; cmd("volume", v); render(); }
+    if (typeof v === "number" && v >= 0 && v !== volume) { volume = v; cmd("volume", v); render(); } // -1 while Spotify starts
   }).catch(() => {});
   (function listenVolume() {
     const emitter = window.Spicetify?.Platform?.PlaybackAPI?.getEvents?.()?._emitter;

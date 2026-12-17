@@ -74,6 +74,60 @@
     openInTab(path);
   };
 
+  // --- The waveform on a track page: it seeks the invisible player and shows its progress. ---
+  const pageTrack = () => { const u = itemOf(root.location.href, root.location.href); return u && !u.includes("/sets/") ? u : ""; };
+  const waveOf = (el) => {
+    const w = el?.closest?.('[role="slider"]');
+    return w && w.querySelector("svg") && w.getBoundingClientRect().width > 200 ? w : null;
+  };
+  const seekTo = (f) => {
+    const url = pageTrack();
+    if (url && typeof __scPlay === "function") __scPlay(JSON.stringify({ url, seek: Math.max(0, Math.min(1, f)) }));
+  };
+  // SoundCloud would play here, in Spotify, which can't: the waveform's own handlers never see these events.
+  const onWave = (ev) => {
+    const w = waveOf(ev.target);
+    if (!w || !pageTrack()) return;
+    if (ev.type === "keydown") {
+      const s = root.__scEngineState;
+      const step = { ArrowRight: 5, ArrowLeft: -5 }[ev.key];
+      if (!step) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (s?.duration && new URL(s.url).pathname === new URL(pageTrack()).pathname) seekTo((s.position + step) / s.duration);
+      return;
+    }
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (ev.type !== "click") return;
+    const r = w.getBoundingClientRect();
+    seekTo((ev.clientX - r.left) / r.width);
+  };
+  const WAVE_EVENTS = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "touchstart", "keydown"];
+  // The player's state, sent by the bar in Spotify (sc-bar.js): the played part of this track's waveform turns orange.
+  const showProgress = (s) => {
+    root.__scEngineState = s;
+    let same = false;
+    try { same = !!s.url && !!pageTrack() && new URL(s.url).pathname === new URL(pageTrack()).pathname; } catch {}
+    const docs = [root.document, ...[...root.document.querySelectorAll("iframe")].map((f) => { try { return f.contentDocument; } catch { return null; } })];
+    for (const d of docs) {
+      if (!d || !/(^|\.)soundcloud\.com$/.test(d.location.hostname)) continue;
+      for (const w of d.querySelectorAll('[role="slider"]')) {
+        if (!waveOf(w.querySelector("svg"))) continue;
+        let o = w.querySelector(":scope > .sc-progress");
+        if (!same) { o?.remove(); continue; }
+        if (!o) {
+          o = d.createElement("div");
+          o.className = "sc-progress";
+          o.style.cssText = "position:absolute;left:0;top:0;bottom:0;pointer-events:none;background:#ff5500;mix-blend-mode:multiply;transition:width .5s linear";
+          if (d.defaultView.getComputedStyle(w).position === "static") w.style.position = "relative";
+          w.appendChild(o);
+        }
+        o.style.width = (s.duration ? Math.min(1, s.position / s.duration) * 100 : 0) + "%";
+      }
+    }
+  };
+
   // SoundCloud's newer pages run in inner frames it preloads and switches internally, where the helper's
   // scripts don't always arrive: install the catchers into those same-site frames from here.
   const install = (win) => {
@@ -83,6 +137,7 @@
       win.document.addEventListener("click", onClick, true);
       win.document.addEventListener("click", onLink, true);
       win.document.addEventListener("auxclick", onLink, true);
+      for (const type of WAVE_EVENTS) win.document.addEventListener(type, onWave, true);
       const open = win.open;
       win.open = function (url, ...rest) {
         const path = url && tabUrl(url);
@@ -97,8 +152,10 @@
   // Spotify open it in the default browser, so it sends the page as a message and SoundCloud's router shows it.
   if (window === root) {
     window.addEventListener("message", (e) => {
-      if (e.origin !== "https://xpui.app.spotify.com" || typeof e.data?.scOpen !== "string") return;
-      const path = tabUrl(e.data.scOpen);
+      if (e.origin !== "https://xpui.app.spotify.com") return;
+      const s = e.data?.scState;
+      if (s && typeof s.url === "string" && typeof s.position === "number" && typeof s.duration === "number") return showProgress(s);
+      const path = typeof e.data?.scOpen === "string" && tabUrl(e.data.scOpen);
       if (path) openInTab(path);
     });
   }
