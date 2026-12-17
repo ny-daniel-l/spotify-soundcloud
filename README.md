@@ -13,6 +13,11 @@ The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, ne
 - `spotify-look.css` makes SoundCloud look like Spotify (Spotify's font and greys, thin scrollbars, no upsell banners or footer).
   The helper puts it into every SoundCloud page; after editing it, restart the helper.
 - While the tab is open, Spotify's Now Playing panel is closed to give SoundCloud room; it reopens when you leave the tab.
+- **Signing in:** Spotify blocks popups, which SoundCloud's Google/Apple/Facebook sign-in needs. When you click one of
+  those buttons, the helper opens a small Microsoft Edge window with SoundCloud's sign-in instead. Sign in there; the window
+  closes by itself and the tab reloads signed in (the helper copies SoundCloud's login cookies into Spotify).
+  Email + password sign-in works directly in the tab. The Edge window uses its own profile in
+  `%LOCALAPPDATA%\spotify-soundcloud\login-browser` (delete that folder to forget that login).
 - If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
 
 ## After a Spotify update
@@ -25,5 +30,6 @@ Run `spicetify backup apply` (as for all of Spicetify).
 
 ## Good to know
 - While Spotify runs with the debug port, other programs on this PC can control Spotify (it is local only, not reachable from the internet).
+  The same goes for the Edge sign-in window (port 9224) while it is open.
 - Log: `helper.log` in this folder (cleared on each start).
 - Tests: `node test\headers.test.js`. The other files in `test\` are tools for checking Spotify while it runs.

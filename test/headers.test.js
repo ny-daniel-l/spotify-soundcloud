@@ -1,5 +1,12 @@
 const assert = require("assert");
-const { cleanHeaders, crossSiteCookie, argsOf, addLook } = require("../helper");
+const { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie } = require("../helper");
+
+assert.ok(isScCookie({ domain: ".soundcloud.com" }) && isScCookie({ domain: "secure.soundcloud.com" }));
+assert.ok(!isScCookie({ domain: ".google.com" }) && !isScCookie({ domain: "evilsoundcloud.com" }));
+assert.deepStrictEqual(
+  toSpotifyCookie({ name: "oauth_token", value: "t", domain: ".soundcloud.com", path: "/", httpOnly: false, secure: false, sameSite: "Lax", expires: 1900000000, size: 12 }),
+  { name: "oauth_token", value: "t", domain: ".soundcloud.com", path: "/", httpOnly: false, secure: true, sameSite: "None", expires: 1900000000 });
+assert.strictEqual("expires" in toSpotifyCookie({ name: "s", value: "1", domain: "soundcloud.com", path: "/", httpOnly: true, expires: -1 }), false);
 
 const page = addLook("<html><head><title>x</title></HEAD><body></body></html>");
 assert.match(page, /<title>x<\/title><style id="spotify-look">[\s\S]*SpotifyMixUI[\s\S]*<\/style><\/HEAD><body>/);

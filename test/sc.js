@@ -1,4 +1,4 @@
-// Dev tool: runs JS inside the SoundCloud frame in Spotify. Usage: node sc.js "<js>"
+// Dev tool: runs JS inside the SoundCloud frame in Spotify. Usage: node sc.js "<js>" [frame-url-regex]
 (async () => {
   const pages = await (await fetch("http://127.0.0.1:9222/json/list")).json();
   const ws = new WebSocket(pages.find((p) => p.url.includes("xpui")).webSocketDebuggerUrl);
@@ -13,8 +13,10 @@
     if (m.method === "Target.attachedToTarget") frames.push(m.params);
   };
   await new Promise((r) => (ws.onopen = r));
-  const isSc = (u) => /^https:\/\/soundcloud\.com/.test(u);
-  const expression = process.argv[2];
+  const urlRe = new RegExp(process.argv[3] || "^https://soundcloud\\.com");
+  const isSc = (u) => urlRe.test(u);
+  let expression = process.argv[2];
+  if (expression.startsWith("@")) expression = require("fs").readFileSync(expression.slice(1), "utf8");
   const opts = { expression, awaitPromise: true, returnByValue: true };
 
   // Out-of-process frame: evaluate in its own session.

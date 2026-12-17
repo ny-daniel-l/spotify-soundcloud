@@ -20,6 +20,17 @@ const COOKIE_PATCH = `if (/(^|\\.)soundcloud\\.com$/.test(location.hostname) && 
   });
 }`;
 
+// Spotify blocks popups, which SoundCloud's Google/Apple/Facebook sign-in needs. When SoundCloud's
+// popup is blocked, ask the helper (binding __scLogin) to run the sign-in in a real browser window.
+const POPUP_PATCH = `\nif (/(^|\\.)soundcloud\\.com$/.test(location.hostname) && window !== top) {
+  const open = window.open;
+  window.open = function (...a) {
+    const w = open.apply(this, a);
+    if (!w && typeof __scLogin === "function") __scLogin("");
+    return w;
+  };
+}`;
+
 // Tells the SoundCloud tab in Spotify that the full site can load.
 const HELPER_MARK = `\nif (location.hostname === "xpui.app.spotify.com") window.__scHelper = true;`;
 
@@ -79,6 +90,8 @@ function connect(url) {
       });
     ws.onopen = () => resolve({ ws, send });
     ws.onerror = (e) => reject(e.error || new Error("websocket error"));
+    // A closed browser never answers: fail what's still waiting instead of hanging forever.
+    ws.addEventListener("close", () => { for (const p of pending.values()) p.rej(new Error("connection closed")); pending.clear(); });
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.id && pending.has(msg.id)) {
@@ -98,7 +111,9 @@ async function run() {
     Promise.all([
       send("Fetch.enable", { patterns }, sessionId),
       send("Page.enable", {}, sessionId)
-        .then(() => send("Page.addScriptToEvaluateOnNewDocument", { source: COOKIE_PATCH + HELPER_MARK }, sessionId)),
+        .then(() => send("Page.addScriptToEvaluateOnNewDocument", { source: COOKIE_PATCH + POPUP_PATCH + HELPER_MARK }, sessionId)),
+      // Without Runtime.enable the binding only reaches frames that already exist.
+      send("Runtime.enable", {}, sessionId).then(() => send("Runtime.addBinding", { name: "__scLogin" }, sessionId)),
       send("Runtime.evaluate", { expression: HELPER_MARK }, sessionId),
       // SoundCloud's service worker would serve its pages without passing through here.
       send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, sessionId)
@@ -116,6 +131,7 @@ async function run() {
     }
     // Re-mark after every load: on startup we can attach just before Spotify's page is replaced.
     if (msg.method === "Page.loadEventFired") return void send("Runtime.evaluate", { expression: HELPER_MARK }, msg.sessionId).catch(() => {});
+    if (msg.method === "Runtime.bindingCalled" && msg.params.name === "__scLogin") return void browserLogin(send, msg.sessionId);
     if (msg.method !== "Fetch.requestPaused") return;
     const p = msg.params;
     const s = msg.sessionId;
@@ -142,6 +158,68 @@ async function run() {
   log("connected to Spotify, SoundCloud embedding enabled");
   await new Promise((r) => (ws.onclose = r));
   log("Spotify closed");
+}
+
+// Social sign-in in a small Edge window (its own profile, so it doesn't touch your normal Edge).
+// Once SoundCloud's login cookie appears there, copy SoundCloud's cookies into Spotify and reload the tab.
+const fs = require("fs");
+const path = require("path");
+const LOGIN_PORT = 9224;
+const LOGIN_PROFILE = path.join(process.env.LOCALAPPDATA || __dirname, "spotify-soundcloud", "login-browser");
+const isScCookie = (c) => /(^|\.)soundcloud\.com$/.test(c.domain.replace(/^\./, ""));
+// datadome is SoundCloud's bot check, tied to the browser that got it; Spotify keeps its own.
+const toSpotifyCookie = (c) => ({
+  name: c.name, value: c.value, domain: c.domain, path: c.path, httpOnly: c.httpOnly,
+  secure: true, sameSite: "None", ...(c.expires > 0 && { expires: c.expires }),
+});
+let loginRunning = false;
+
+async function browserLogin(send, sessionId) {
+  if (loginRunning) return;
+  loginRunning = true;
+  log("SoundCloud popup blocked; opening sign-in in Edge");
+  let edge, cdp;
+  try {
+    const exe = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].filter(Boolean)
+      .map((d) => path.join(d, "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => fs.existsSync(p));
+    if (!exe) throw new Error("Microsoft Edge not found");
+    edge = spawn(exe, [`--user-data-dir=${LOGIN_PROFILE}`, `--remote-debugging-port=${LOGIN_PORT}`, "--no-first-run",
+      // No Edge sync / Windows-account sign-in dialog in this throwaway profile.
+      "--disable-sync", "--disable-features=msImplicitSignin",
+      "--no-default-browser-check", "--window-size=520,780", "--app=https://soundcloud.com/signin"], { stdio: "ignore" });
+    for (let i = 0; i < 30 && !cdp; i++) {
+      await sleep(500);
+      const v = await fetch(`http://127.0.0.1:${LOGIN_PORT}/json/version`).then((r) => r.json()).catch(() => null);
+      if (v) cdp = await connect(v.webSocketDebuggerUrl);
+    }
+    if (!cdp) throw new Error("Edge did not open its debug port");
+    // When Edge exits, the socket isn't always reported closed: never wait on it for long.
+    let exited = false;
+    edge.once("exit", () => (exited = true));
+    const ask = (method) => Promise.race([cdp.send(method), sleep(5000).then(() => null)]).catch(() => null);
+    let cookies = [];
+    // Until signed in, the window is closed, or 10 minutes pass.
+    for (const end = Date.now() + 10 * 60e3; Date.now() < end && !exited; await sleep(1500)) {
+      const targets = await ask("Target.getTargets");
+      if (!targets?.targetInfos.some((t) => t.type === "page" && /^https?:/.test(t.url))) break;
+      const got = await ask("Storage.getCookies");
+      if (!got) break;
+      cookies = got.cookies.filter(isScCookie);
+      if (cookies.some((c) => c.name === "oauth_token")) break;
+    }
+    if (!cookies.some((c) => c.name === "oauth_token")) return log("sign-in window closed without signing in");
+    cookies = cookies.filter((c) => c.name !== "datadome");
+    await send("Network.setCookies", { cookies: cookies.map(toSpotifyCookie) }, sessionId);
+    await send("Runtime.evaluate", { expression: `document.getElementById("sc-frame")?.setAttribute("src", "https://soundcloud.com/discover")` }, sessionId);
+    log("signed in to SoundCloud via Edge; copied", cookies.length, "cookies to Spotify");
+  } catch (e) {
+    log("Edge sign-in failed", e.message);
+  } finally {
+    if (cdp) await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(2000)]);
+    cdp?.ws.close();
+    edge?.kill();
+    loginRunning = false;
+  }
 }
 
 // Spotify started from a shortcut, its own autostart, an update or Spicetify has no debug port.
@@ -200,4 +278,4 @@ async function main() {
   }
 }
 
-module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook };
+module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin };
