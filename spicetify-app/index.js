@@ -21,12 +21,20 @@ function scFrame() {
   return f;
 }
 
+// Spotify's own buttons, found by their (translated) labels, since Spicetify has no panel API.
+const npvButton = (key) =>
+  document.querySelector(`button[aria-label="${Spicetify.Platform.Translations[key]}"]`);
+const npvOpen = () => (document.querySelector(".Root__right-sidebar")?.getBoundingClientRect().width || 0) > 100;
+
 function FullSite() {
   react.useEffect(() => {
     const f = scFrame();
+    // SoundCloud needs the room: close the Now Playing panel while the tab is open, reopen it after.
+    const closed = npvOpen();
+    if (closed) npvButton("web-player.now-playing-view.hide")?.click();
     const view = document.querySelector(".Root__main-view");
-    // SoundCloud's layout needs ~1000px; shrink it to fit narrower space instead of cutting it off.
-    const MIN_WIDTH = 1000;
+    // SoundCloud's layout is fixed at 960px (letting it flow breaks its header); shrink it to fit narrower space.
+    const MIN_WIDTH = 960 + 12; // + the scrollbar from spotify-look.css
     const place = () => {
       const r = view.getBoundingClientRect();
       const s = Math.min(1, r.width / MIN_WIDTH);
@@ -43,6 +51,7 @@ function FullSite() {
       ro.disconnect();
       window.removeEventListener("resize", place);
       f.style.visibility = "hidden";
+      if (closed && !npvOpen()) npvButton("web-player.cinema-mode.peek.show.now-playing-view")?.click();
     };
   }, []);
   return null;

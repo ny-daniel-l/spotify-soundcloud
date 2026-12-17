@@ -1,0 +1,27 @@
+/* Makes soundcloud.com inside Spotify look like part of Spotify.
+   helper.js puts this into every SoundCloud page it loads. */
+
+/* Spotify's own fonts (public, CORS-enabled). */
+@font-face { font-family: SpotifyMixUI; font-weight: 400; font-display: swap; src: url(https://encore.scdn.co/fonts/SpotifyMixUI-Regular-76c92fb1a35c462f73429fa8865163eb.woff2) format("woff2"); }
+@font-face { font-family: SpotifyMixUI; font-weight: 700; font-display: swap; src: url(https://encore.scdn.co/fonts/SpotifyMixUI-Bold-09c45a3a0ce9d2971e62cb26e97760fb.woff2) format("woff2"); }
+@font-face { font-family: SpotifyMixUITitle; font-weight: 700; font-display: swap; src: url(https://encore.scdn.co/fonts/SpotifyMixUITitle-Bold-2c79abf9c6697da8b2bf5af3f11e6913.woff2) format("woff2"); }
+@font-face { font-family: SpotifyMixUITitle; font-weight: 800; font-display: swap; src: url(https://encore.scdn.co/fonts/SpotifyMixUITitle-Extrabold-0c5c3edc175e50c855f03b34606885ef.woff2) format("woff2"); }
+
+html, body, button, input, textarea, select, body * { font-family: SpotifyMixUI, "Segoe UI", sans-serif !important; }
+h1, h2, h1 *, h2 * { font-family: SpotifyMixUITitle, SpotifyMixUI, "Segoe UI", sans-serif !important; }
+
+/* Spotify's background instead of a browser page. */
+html, body, .header, .l-container.l-content { background-color: #121212 !important; }
+.header { border-bottom: 0 !important; box-shadow: none !important; }
+
+/* Spotify-style scrollbars: thin, no arrows, no track. */
+::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: hsla(0, 0%, 100%, .3); }
+::-webkit-scrollbar-thumb:hover { background: hsla(0, 0%, 100%, .5); }
+::-webkit-scrollbar-button { display: none; }
+
+/* Upsell banners, app-store ads and the legal footer: noise inside Spotify. */
+.l-product-banners,
+.l-footer,
+.sidebarModule:has(a[href*="apps.apple.com"], a[href*="play.google.com"]) { display: none !important; }

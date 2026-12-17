@@ -41,6 +41,10 @@ function cleanHeaders(headers) {
   return out;
 }
 
+// Spotify look for SoundCloud, put straight into the HTML so the page never shows unstyled.
+const LOOK = require("fs").readFileSync(require("path").join(__dirname, "spotify-look.css"), "utf8");
+const addLook = (html) => html.replace(/<\/head>/i, (end) => `<style id="spotify-look">${LOOK}</style>${end}`);
+
 // Fetches a page the way Spotify asked for it; returns Fetch.fulfillRequest params.
 async function fetchPage(request, getCookies) {
   // Drop Accept-Encoding so Node picks encodings it can decode.
@@ -51,7 +55,9 @@ async function fetchPage(request, getCookies) {
   const list = [];
   res.headers.forEach((value, name) => name !== "set-cookie" && list.push({ name, value }));
   for (const c of res.headers.getSetCookie()) list.push({ name: "set-cookie", value: c });
-  const body = Buffer.from(await res.arrayBuffer()).toString("base64");
+  let buf = Buffer.from(await res.arrayBuffer());
+  if (/text\/html/i.test(res.headers.get("content-type") || "")) buf = Buffer.from(addLook(buf.toString("utf8")));
+  const body = buf.toString("base64");
   return { responseCode: res.status, responseHeaders: cleanHeaders(list), body };
 }
 
@@ -194,4 +200,4 @@ async function main() {
   }
 }
 
-module.exports = { cleanHeaders, crossSiteCookie, argsOf };
+module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook };

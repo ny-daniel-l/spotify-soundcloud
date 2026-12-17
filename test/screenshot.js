@@ -1,7 +1,8 @@
 // Dev tool: runs JS in Spotify's page and saves a screenshot.
-// Usage: node screenshot.js out.png [js-to-evaluate] [waitMs]
+// Usage: node screenshot.js out.png [js-to-evaluate | @file.js] [waitMs]   (out "-" = evaluate only)
 const fs = require("fs");
-const [out, js, wait = "8000"] = process.argv.slice(2);
+let [out, js, wait = "8000"] = process.argv.slice(2);
+if (js?.startsWith("@")) js = fs.readFileSync(js.slice(1), "utf8");
 
 setTimeout(() => { console.log("timed out (is the Spotify window minimized?)"); process.exit(1); }, 30000);
 (async () => {

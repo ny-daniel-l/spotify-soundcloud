@@ -1,5 +1,9 @@
 const assert = require("assert");
-const { cleanHeaders, crossSiteCookie, argsOf } = require("../helper");
+const { cleanHeaders, crossSiteCookie, argsOf, addLook } = require("../helper");
+
+const page = addLook("<html><head><title>x</title></HEAD><body></body></html>");
+assert.match(page, /<title>x<\/title><style id="spotify-look">[\s\S]*SpotifyMixUI[\s\S]*<\/style><\/HEAD><body>/);
+assert.strictEqual(addLook("no head here"), "no head here");
 
 assert.deepStrictEqual(argsOf('"C:\\Users\\X\\AppData\\Roaming\\Spotify\\Spotify.exe" --autostart --minimized'), ["--autostart", "--minimized"]);
 assert.deepStrictEqual(argsOf("C:\\Users\\X\\AppData\\Roaming\\Spotify\\spotify.exe"), []);

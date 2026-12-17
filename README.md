@@ -10,6 +10,9 @@ The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, ne
 - The tab itself is a Spicetify custom app in `spicetify-app\`. `%APPDATA%\spicetify\CustomApps\soundcloud` is a link (junction) to that folder,
   so edit it here, then run `spicetify apply`. On a new PC: `New-Item -ItemType Junction -Path "$env:APPDATA\spicetify\CustomApps\soundcloud" -Target "<repo>\spicetify-app"`.
   SoundCloud stays loaded when you switch to another Spotify page, so music keeps playing.
+- `spotify-look.css` makes SoundCloud look like Spotify (Spotify's font and greys, thin scrollbars, no upsell banners or footer).
+  The helper puts it into every SoundCloud page; after editing it, restart the helper.
+- While the tab is open, Spotify's Now Playing panel is closed to give SoundCloud room; it reopens when you leave the tab.
 - If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
 
 ## After a Spotify update
