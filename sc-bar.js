@@ -18,21 +18,44 @@
   let spotifyWasPlaying = null;
   let volume = null;
   let bar = null;
+  let pending = null; // { path, since }: a clicked track that hasn't started yet
 
   const icon = (name, size = 16) =>
     `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="currentColor" aria-hidden="true">${window.Spicetify?.SVGIcons?.[name] || ""}</svg>`;
   const time = (s) => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "0:00");
-  const position = () => (sc ? Math.min(sc.duration || 0, sc.position + (sc.playing ? (Date.now() - scAt) / 1000 : 0)) : 0);
+  const scState = () => sc; // for render(), which shows a loading view in its place while a track starts
+  const position = () => (sc && !pending ? Math.min(sc.duration || 0, sc.position + (sc.playing ? (Date.now() - scAt) / 1000 : 0)) : 0);
 
-  // Opens a SoundCloud page big in the SoundCloud tab.
+  // Opens a SoundCloud page big in the SoundCloud tab. Never by setting the frame's address: right after a click,
+  // Spotify sends that to the default browser. The page goes as a message to the frame (play-intercept.js).
   function openInTab(url) {
+    const existed = !!document.getElementById("sc-frame");
     window.Spicetify.Platform.History.push("/soundcloud");
     let tries = 0;
     const t = setInterval(() => {
       const f = document.getElementById("sc-frame");
-      if (f || ++tries > 30) { clearInterval(t); if (f) f.src = url; }
+      if (!f && ++tries < 30) return;
+      clearInterval(t);
+      if (!f) return;
+      const send = () => f.contentWindow?.postMessage({ scOpen: url }, "https://soundcloud.com");
+      // A frame the tab just created first loads SoundCloud's start page; its router needs a moment after that.
+      if (existed) send(); else f.addEventListener("load", () => setTimeout(send, 1500), { once: true });
     }, 100);
   }
+
+  // The helper calls this as soon as a SoundCloud play button is clicked: switch now, not when the sound starts.
+  // With the clicked track or playlist, the bar shows "Loading" until exactly that plays (not the previous track).
+  window.__scStarting = (url) => {
+    active = "soundcloud";
+    scPausedByUs = 0;
+    if (url) pending = { path: new URL(url).pathname, since: Date.now() };
+    if (api()?._state?.isPaused === false) api().pause();
+    render();
+  };
+  // Is the clicked track, or a track of the clicked playlist (its link carries the playlist), playing?
+  const isPending = (s) => !!s?.playing && !!s.url && (new URL(s.url).pathname === pending.path ||
+    (pending.path.includes("/sets/") && decodeURIComponent(s.url).includes(pending.path.split("/").pop())));
+  stops.push(() => delete window.__scStarting);
   function seekTo(f) {
     f = Math.max(0, Math.min(1, f));
     cmd("seek", f);
@@ -126,33 +149,36 @@
 
   function render() {
     const spot = document.querySelector(".main-nowPlayingBar-nowPlayingBar");
-    const show = active === "soundcloud" && sc?.title && spot;
+    const show = active === "soundcloud" && (pending || sc?.title) && spot;
     if (!show) { if (bar) bar.style.display = "none"; return; }
     if (!bar) build();
     const r = spot.getBoundingClientRect();
     Object.assign(bar.style, { display: "grid", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
     const $ = (s) => bar.querySelector(s);
-    const art = (sc.artwork || "").replace("-t50x50", "-t120x120");
+    // While a clicked track loads: no details of the previous one.
+    const v = pending ? { title: "Loading…", artist: "", artwork: "", playing: true, duration: 0, liked: false,
+      shuffle: !!scState()?.shuffle, repeat: scState()?.repeat || "none" } : scState();
+    const art = (v.artwork || "").replace("-t50x50", "-t120x120");
     if ($("img").getAttribute("src") !== art) $("img").src = art;
-    $(".title").textContent = sc.title;
-    $(".title").title = sc.title;
-    $(".artist").textContent = sc.artist;
-    $(".play").innerHTML = icon(sc.playing ? "pause" : "play");
-    $(".play").setAttribute("aria-label", sc.playing ? "Pause" : "Play");
-    $(".shuffle").classList.toggle("on", !!sc.shuffle);
-    $(".shuffle").setAttribute("aria-pressed", String(!!sc.shuffle));
-    $(".repeat").classList.toggle("on", sc.repeat !== "none");
-    $(".repeat").innerHTML = icon(sc.repeat === "one" ? "repeat-once" : "repeat");
-    $(".repeat").setAttribute("aria-label", "Repeat: " + sc.repeat);
-    $(".like").classList.toggle("on", !!sc.liked);
-    $(".like").innerHTML = icon(sc.liked ? "heart-active" : "heart");
-    $(".like").setAttribute("aria-pressed", String(!!sc.liked));
+    $(".title").textContent = v.title;
+    $(".title").title = v.title;
+    $(".artist").textContent = v.artist;
+    $(".play").innerHTML = icon(v.playing ? "pause" : "play");
+    $(".play").setAttribute("aria-label", v.playing ? "Pause" : "Play");
+    $(".shuffle").classList.toggle("on", !!v.shuffle);
+    $(".shuffle").setAttribute("aria-pressed", String(!!v.shuffle));
+    $(".repeat").classList.toggle("on", v.repeat !== "none");
+    $(".repeat").innerHTML = icon(v.repeat === "one" ? "repeat-once" : "repeat");
+    $(".repeat").setAttribute("aria-label", "Repeat: " + v.repeat);
+    $(".like").classList.toggle("on", !!v.liked);
+    $(".like").innerHTML = icon(v.liked ? "heart-active" : "heart");
+    $(".like").setAttribute("aria-pressed", String(!!v.liked));
     const pos = position();
     $(".pos").textContent = time(pos);
-    $(".dur").textContent = time(sc.duration);
-    $(".fill").style.width = (sc.duration ? (pos / sc.duration) * 100 : 0) + "%";
+    $(".dur").textContent = time(v.duration);
+    $(".fill").style.width = (v.duration ? (pos / v.duration) * 100 : 0) + "%";
     $(".track").setAttribute("aria-valuemin", "0");
-    $(".track").setAttribute("aria-valuemax", String(Math.round(sc.duration || 0)));
+    $(".track").setAttribute("aria-valuemax", String(Math.round(v.duration || 0)));
     $(".track").setAttribute("aria-valuenow", String(Math.round(pos)));
     if (volume !== null && document.activeElement !== $("input")) $("input").value = volume;
   }
@@ -160,7 +186,8 @@
   // SoundCloud started playing: it becomes the active source, Spotify pauses.
   const onState = () => {
     const s = window.__scPlayerState;
-    if (!s) return;
+    if (!s?.title) return; // the player is between pages: keep showing what we have
+    if (pending && (isPending(s) || Date.now() - pending.since > 15000)) pending = null;
     if (!s.playing) scPausedByUs = 0; // our pause arrived
     const started = s.playing && !sc?.playing && !(scPausedByUs && Date.now() - scPausedByUs < 3000);
     sc = s;
@@ -180,7 +207,10 @@
     const playing = state.isPaused === false;
     if (playing && spotifyWasPlaying === false) {
       active = "spotify";
-      if (sc?.playing) { cmd("toggle"); sc = { ...sc, playing: false }; scPausedByUs = Date.now(); }
+      // Always "pause", not "toggle": SoundCloud may have started a moment ago, before its state got here.
+      cmd("pause");
+      if (sc) sc = { ...sc, playing: false };
+      scPausedByUs = Date.now();
     }
     spotifyWasPlaying = playing;
     render();

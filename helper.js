@@ -109,6 +109,7 @@ function connect(url) {
 }
 
 let xpuiSession = null; // Spotify's main page, while connected
+let inSpotifyPage = () => {}; // runs JS in it
 
 async function run() {
   const { ws, send } = await connect(await browserWs());
@@ -174,15 +175,20 @@ async function run() {
   }
   log("connected to Spotify, SoundCloud embedding enabled");
   startEngine();
-  // Tell Spotify's page what the invisible player is doing (the tab's mini player shows it).
+  inSpotifyPage = (expression) => xpuiSession && send("Runtime.evaluate", { expression }, xpuiSession).catch(() => {});
+  // Tell Spotify's page what the invisible player is doing (the player bar, sc-bar.js, shows it).
+  let telling = false;
   const tell = setInterval(async () => {
-    if (!engine || !xpuiSession) return;
+    if (!engine || !xpuiSession || telling) return;
+    telling = true;
     const s = await playerState().catch(() => null);
-    if (s) send("Runtime.evaluate", { expression: `window.__scPlayerState = ${JSON.stringify(s)}; window.dispatchEvent(new Event("sc-player"))` }, xpuiSession).catch(() => {});
-  }, 1000);
+    telling = false;
+    if (s) inSpotifyPage(`window.__scPlayerState = ${JSON.stringify(s)}; window.dispatchEvent(new Event("sc-player"))`);
+  }, 500);
   await new Promise((r) => (ws.onclose = r));
   clearInterval(tell);
   xpuiSession = null;
+  inSpotifyPage = () => {};
   log("Spotify closed");
   engineWanted = false;
   await stopEngine();
@@ -333,7 +339,10 @@ HTMLMediaElement.prototype.play = function () {
 const clickHeroPlay = (path) => `(() => {
   if (location.pathname !== ${JSON.stringify(path)}) return false;
   document.querySelector("#onetrust-reject-all-handler")?.click();
-  const docs = [document.querySelector("iframe.webiIframe")?.contentDocument, document].filter(Boolean);
+  // Newer pages render in a visible inner frame: only press there once it shows this page, not still the previous one.
+  const inner = document.querySelector("iframe.webiIframe:not(.sc-hidden)")?.contentDocument;
+  if (inner && inner.location.pathname !== "/n" + ${JSON.stringify(path)}) return false;
+  const docs = [inner, document].filter(Boolean);
   for (const d of docs) {
     const b = [...d.querySelectorAll("button, a")].find((b) =>
       /^(play|pause|abspielen|pausieren)$/i.test(b.getAttribute("aria-label") || b.title || "") && b.getBoundingClientRect().width >= 40);
@@ -372,19 +381,50 @@ const inEngine = async (expression) => {
 };
 
 // Plays one track from its soundcloud.com link.
+// Shows a page in the player. Inside SoundCloud's running app its own router does it (much faster than loading
+// the whole site again); if that doesn't show within 4 s, a normal load. (The title alone is no sign: while
+// music plays it names the playing track.)
+async function openInEngine(url) {
+  const { pathname, search } = new URL(url);
+  const routed = await inEngine(`(async () => {
+    if (!/(^|\\.)soundcloud\\.com$/.test(location.hostname) || document.readyState !== "complete") return false;
+    const before = document.title;
+    const visibleInner = () => document.querySelector("iframe.webiIframe:not(.sc-hidden)")?.contentWindow;
+    const hadInner = !!visibleInner();
+    history.pushState(null, "", ${JSON.stringify(pathname + search)});
+    dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      const inner = visibleInner();
+      // Newer page: its frame shows it. Older page (e.g. playlists): the frame was hidden, or the title changed.
+      if (inner ? inner.location.pathname === "/n" + ${JSON.stringify(pathname)} : hadInner || document.title !== before) return true;
+    }
+    return false;
+  })()`).catch(() => false);
+  if (!routed) await inEngine(`location.href = ${JSON.stringify(url)}`);
+}
+
 // Is this track, or a track from this playlist (its link carries the playlist), playing?
 const isPlaying = (s, pathname) => !!s?.playing && !!s.url &&
   (new URL(s.url).pathname === pathname || (pathname.includes("/sets/") && decodeURIComponent(s.url).includes(pathname.split("/").pop())));
 async function playerPlayTrack(url) {
   const { pathname } = new URL(url);
   // Already on that page: navigating again would only reload it, so just press play.
-  if ((await inEngine("location.pathname")) !== pathname) await inEngine(`location.href = ${JSON.stringify(url)}`);
+  const start = Date.now();
+  if ((await inEngine("location.pathname")) !== pathname) await openInEngine(url);
+  const shown = Date.now() - start;
   let clicked = 0;
+  const presses = [];
   for (let i = 0; i < 60; i++) {
     await sleep(250);
-    if (isPlaying(await playerState().catch(() => null), pathname)) return log("player: playing", url);
+    if (isPlaying(await playerState().catch(() => null), pathname)) {
+      return log("player: playing", url, `(page ${shown}ms, pressed at ${presses.join("/") || "-"}ms, playing at ${Date.now() - start}ms)`);
+    }
     // The page's big play button; again if 2 s later it still isn't playing (the first press can hit a stale pause).
-    if (Date.now() - clicked > 2000 && (await inEngine(clickHeroPlay(pathname)).catch(() => false))) clicked = Date.now();
+    if (Date.now() - clicked > 2000 && (await inEngine(clickHeroPlay(pathname)).catch(() => false))) {
+      clicked = Date.now();
+      presses.push(clicked - start);
+    }
   }
   throw new Error(clicked ? "did not start playing: " + url : "play button not found on " + url);
 }
@@ -394,6 +434,7 @@ const playerToggle = () => inEngine(`document.querySelector(".playControls__play
 // Commands from the mini player in Spotify's SoundCloud tab (binding __scPlayer).
 const PLAYER_COMMANDS = {
   toggle: () => `document.querySelector(".playControls__play")?.click()`,
+  pause: () => `document.querySelector(".playControls__play.playing")?.click()`,
   next: () => `document.querySelector(".skipControl__next")?.click()`,
   prev: () => `document.querySelector(".skipControl__previous")?.click()`,
   shuffle: () => `document.querySelector(".shuffleControl")?.click()`,
@@ -434,8 +475,13 @@ function onPlayClick(payload) {
     try { url = JSON.parse(payload).url; } catch {}
     if (!isItemUrl(url)) return log("play click ignored:", String(payload).slice(0, 120));
     try {
-      if (url === lastItem && (await playerState()).title) return void (await playerToggle());
+      const now = await playerState();
+      if (url === lastItem && now.title) {
+        if (!now.playing) inSpotifyPage("window.__scStarting?.()");
+        return void (await playerToggle());
+      }
       lastItem = url;
+      inSpotifyPage(`window.__scStarting?.(${JSON.stringify(url)})`); // Spotify pauses now, not when the sound starts
       await playerPlayTrack(url);
     } catch (e) {
       log("play failed", url, e.message);

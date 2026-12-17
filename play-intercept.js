@@ -93,6 +93,15 @@
     } catch {} // a frame from another site: not ours to touch
   };
   install(window);
+  // The player bar in Spotify asks to show a track here. Changing the frame's address right after a click would make
+  // Spotify open it in the default browser, so it sends the page as a message and SoundCloud's router shows it.
+  if (window === root) {
+    window.addEventListener("message", (e) => {
+      if (e.origin !== "https://xpui.app.spotify.com" || typeof e.data?.scOpen !== "string") return;
+      const path = tabUrl(e.data.scOpen);
+      if (path) openInTab(path);
+    });
+  }
   setInterval(() => { for (const f of document.querySelectorAll("iframe")) if (f.contentWindow) install(f.contentWindow); }, 1000);
 
   window.__scItemFor = itemFor; // for tests
