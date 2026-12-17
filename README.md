@@ -32,6 +32,7 @@ The full soundcloud.com as a tab in Spotify (SoundCloud icon at the top left, ne
   through the signed-in invisible player). A switch right of the search field picks Spotify + SoundCloud, Spotify only or
   SoundCloud only. SoundCloud tracks show under the filter chips with an orange cloud, Spotify songs get a green mark.
   Click a row to play it, the title to open it in the tab. SoundCloud's own search field in the tab is hidden.
+  While typing, SoundCloud suggestions show in Spotify's dropdown (only those, in SoundCloud-only mode).
 - If the helper isn't running, the tab falls back to a simple "paste a SoundCloud link" player.
 
 ## After a Spotify update

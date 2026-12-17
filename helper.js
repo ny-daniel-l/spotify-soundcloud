@@ -456,10 +456,11 @@ async function scSearch(q, limit = 20) {
 
 // Spotify's search field asks (sc-search.js): answer with SoundCloud tracks, or an error the page shows.
 async function onSearch(payload) {
-  let id, q;
-  try { ({ id, q } = JSON.parse(payload)); } catch {}
-  if (!Number.isInteger(id) || typeof q !== "string" || !q.trim() || q.length > 200) return log("search ignored:", String(payload).slice(0, 120));
-  const res = await scSearch(q).then((tracks) => ({ tracks }), (e) => (log("search failed", e.message), { error: true }));
+  let id, q, limit;
+  try { ({ id, q, limit = 20 } = JSON.parse(payload)); } catch {}
+  if (!Number.isInteger(id) || typeof q !== "string" || !q.trim() || q.length > 200 || !(Number.isInteger(limit) && limit >= 1 && limit <= 20))
+    return log("search ignored:", String(payload).slice(0, 120));
+  const res = await scSearch(q, limit).then((tracks) => ({ tracks }), (e) => (log("search failed", e.message), { error: true }));
   inSpotifyPage(`window.__scSearchDone?.(${id}, ${JSON.stringify(res)})`);
 }
 

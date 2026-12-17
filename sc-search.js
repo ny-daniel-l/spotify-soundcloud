@@ -47,6 +47,17 @@
     #sc-results .a span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #sc-results .d { color: #b3b3b3; font-size: 14px; }
     #sc-results .note { color: #b3b3b3; font-size: 14px; padding: 8px; }
+    #search-dropdown.sc-only ul[role=grid], #search-dropdown.sc-only ul[role=grid] ~ :not(#sc-suggest) { display: none !important; }
+    #search-dropdown > #sc-suggest { background: #2a2a2a; border-radius: 8px; }
+    #sc-suggest { padding: 8px 0; border-top: 1px solid rgba(255,255,255,.1); }
+    #search-dropdown.sc-only #sc-suggest { border-top: 0; }
+    #sc-suggest .sh { display: flex; align-items: center; gap: 8px; padding: 6px 16px; color: #fff; font-size: 14px; font-weight: 700; }
+    #sc-suggest .srow { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 12px; align-items: center; padding: 6px 16px; cursor: pointer; }
+    #sc-suggest .srow:hover { background: rgba(255,255,255,.1); }
+    #sc-suggest img, #sc-suggest .noart { width: 48px; height: 48px; border-radius: 4px; background: #282828; display: block; }
+    #sc-suggest .st { color: #fff; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #sc-suggest .sa { color: #b3b3b3; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #sc-suggest .snote { color: #b3b3b3; font-size: 14px; padding: 6px 16px; }
     .sc-origin { display: inline-flex; vertical-align: middle; margin-right: 6px; }
   `;
   document.head.appendChild(style);
@@ -71,9 +82,12 @@
       close();
       paintSwitch();
       lastQuery = null; // search again in the new mode
+      paintSuggest(); updateSuggest();
       update();
     };
     switcher.onkeydown = (e) => { if (e.key === "Escape") { close(); btn.focus(); } };
+    // It sits inside Spotify's search field area: keep Spotify from treating these clicks as "open search".
+    for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "focusin", "keydown"]) switcher.addEventListener(t, (e) => e.stopPropagation());
     const outside = (e) => { if (!switcher.contains(e.target)) close(); };
     document.addEventListener("mousedown", outside);
     stops.push(() => document.removeEventListener("mousedown", outside), () => switcher?.remove());
@@ -93,13 +107,23 @@
   }
 
   // --- SoundCloud results on Spotify's search page ---
-  let lastQuery = null, reqId = 0, results = null, expanded = false, section = null, timer = 0;
+  let chipsHidden = null, lastQuery = null, reqId = 0, results = null, expanded = false, section = null, timer = 0;
   const query = () => {
     const m = (window.Spicetify?.Platform?.History?.location?.pathname || "").match(/^\/search\/([^/]+)\/?$/);
     return m ? decodeURIComponent(m[1]) : null;
   };
-  window.__scSearchDone = (id, res) => { if (id === reqId) { results = res; renderSection(); } };
+  // Searches go to the helper (binding __scSearch) and come back through __scSearchDone.
+  const waiting = new Map();
+  let nextId = 0;
+  window.__scSearchDone = (id, res) => { waiting.get(id)?.(res); waiting.delete(id); };
   stops.push(() => delete window.__scSearchDone);
+  const ask = (q, limit) => new Promise((done) => {
+    if (typeof window.__scSearch !== "function") return done({ error: true });
+    const id = ++nextId;
+    waiting.set(id, done);
+    window.__scSearch(JSON.stringify({ id, q, limit }));
+    setTimeout(() => waiting.delete(id) && done({ error: true }), 15000);
+  });
 
   // The (sticky) header with Spotify's filter chips; its next sibling holds Spotify's results.
   function chipsBlock() {
@@ -116,12 +140,16 @@
   function update() {
     placeSwitch();
     const q = query();
-    if (mode === "spotify" || !q) { section?.remove(); section = null; showSpotifyResults(true); markSpotifySongs(false); return; }
+    if (mode === "spotify" || !q) {
+      section?.remove(); section = null; showSpotifyResults(true); markSpotifySongs(false);
+      if (chipsHidden) chipsHidden.style.display = ""; chipsHidden = null;
+      return;
+    }
     if (q !== lastQuery) {
       lastQuery = q; results = null; expanded = false;
       const id = ++reqId;
       clearTimeout(timer);
-      timer = setTimeout(() => typeof window.__scSearch === "function" && window.__scSearch(JSON.stringify({ id, q })), 250);
+      timer = setTimeout(() => ask(q, 20).then((res) => { if (id === reqId) { results = res; renderSection(); } }), 250);
       renderSection();
     }
     const block = chipsBlock();
@@ -129,6 +157,7 @@
     if (block && !section) { renderSection(); block.after(section); }
     showSpotifyResults(mode !== "soundcloud");
     markSpotifySongs(mode === "both");
+    if (block) { block.style.display = mode === "soundcloud" ? "none" : ""; chipsHidden = block; } // Spotify's filters (Songs, Albums…)
   }
   // With both sources on one page: a green Spotify mark before the artists of Spotify's songs.
   function markSpotifySongs(on) {
@@ -169,6 +198,56 @@
           <div class="d">${time(t.duration)}</div>
         </div>`).join(""));
   }
+
+  // --- SoundCloud suggestions in Spotify's dropdown while typing ---
+  let suggestFor = null, suggest = null, suggestTimer = 0, suggestRes = null;
+  const input = () => document.querySelector('input[aria-controls="search-dropdown"]');
+  function updateSuggest() {
+    const dd = document.getElementById("search-dropdown");
+    const q = input()?.value.trim() || "";
+    const on = !!dd && !!q && mode !== "spotify";
+    dd?.classList.toggle("sc-only", on && mode === "soundcloud");
+    if (!on) { suggest?.remove(); return; }
+    if (!suggest) {
+      suggest = document.createElement("div");
+      suggest.id = "sc-suggest";
+      suggest.onmousedown = (e) => e.preventDefault(); // keep the field focused, so the dropdown stays open for the click
+      suggest.onclick = (e) => {
+        const row = e.target.closest(".srow");
+        if (!row) return;
+        if (typeof window.__scPlay === "function") window.__scPlay(JSON.stringify({ url: row.dataset.url }));
+        input()?.blur();
+      };
+    }
+    if (q !== suggestFor) {
+      suggestFor = q; suggestRes = null;
+      clearTimeout(suggestTimer);
+      suggestTimer = setTimeout(() => ask(q, 8).then((res) => { if (q === suggestFor) { suggestRes = res; paintSuggest(); } }), 200);
+      paintSuggest();
+    }
+    // Inside Spotify's scrolling list, right after its suggestions (in SoundCloud-only mode those are hidden).
+    const list = dd.querySelector("ul[role=grid]");
+    if (list && list.nextElementSibling !== suggest) list.after(suggest);
+    else if (!list && suggest.parentElement !== dd) dd.append(suggest);
+  }
+  function paintSuggest() {
+    if (!suggest) return;
+    const tracks = (suggestRes?.tracks || []).slice(0, mode === "soundcloud" ? 8 : 4);
+    suggest.innerHTML = `<div class="sh">${SC_LOGO(14)} SoundCloud</div>` + (
+      !suggestRes ? `<div class="snote">Searching…</div>`
+      : suggestRes.error ? `<div class="snote">SoundCloud search is not available right now.</div>`
+      : !tracks.length ? `<div class="snote">No SoundCloud results.</div>`
+      : tracks.map((t) => `<div class="srow" role="option" data-url="${esc(t.url)}" aria-label="Play ${esc(t.title)} by ${esc(t.artist)} on SoundCloud">
+          ${t.artwork ? `<img src="${esc(t.artwork)}" alt="">` : `<div class="noart"></div>`}
+          <div style="min-width:0"><div class="st">${esc(t.title)}</div><div class="sa">Song • ${esc(t.artist)}</div></div></div>`).join(""));
+  }
+  const onType = (e) => { if (e.target?.matches?.('input[aria-controls="search-dropdown"]')) setTimeout(updateSuggest, 0); };
+  document.addEventListener("input", onType, true);
+  document.addEventListener("focusin", onType, true);
+  const navMo = new MutationObserver(() => setTimeout(updateSuggest, 0));
+  const watchNav = setInterval(() => { const n = document.querySelector(".main-globalNav-searchSection"); if (n) { navMo.observe(n, { childList: true, subtree: true }); clearInterval(watchNav); } }, 500);
+  stops.push(() => document.removeEventListener("input", onType, true), () => document.removeEventListener("focusin", onType, true),
+    () => navMo.disconnect(), () => clearInterval(watchNav), () => { suggest?.remove(); document.getElementById("search-dropdown")?.classList.remove("sc-only"); });
 
   // Spotify re-renders its pages: check on navigation, on page changes and now and then.
   const unlisten = window.Spicetify?.Platform?.History?.listen?.(() => setTimeout(update, 50));
