@@ -156,8 +156,11 @@ async function run() {
     if (t.type === "page" && !t.attached) await send("Target.attachToTarget", { targetId: t.targetId, flatten: true }).catch(() => {});
   }
   log("connected to Spotify, SoundCloud embedding enabled");
+  startEngine();
   await new Promise((r) => (ws.onclose = r));
   log("Spotify closed");
+  engineWanted = false;
+  await stopEngine();
 }
 
 // Social sign-in in a small Edge window (its own profile, so it doesn't touch your normal Edge).
@@ -196,19 +199,11 @@ async function browserLogin() {
   notify("SoundCloud sign-in opens in a separate window");
   let edge, cdp;
   try {
-    const exe = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].filter(Boolean)
-      .map((d) => path.join(d, "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => fs.existsSync(p));
-    if (!exe) throw new Error("Microsoft Edge not found");
-    edge = spawn(exe, [`--user-data-dir=${LOGIN_PROFILE}`, `--remote-debugging-port=${LOGIN_PORT}`, "--no-first-run",
-      // No Edge sync / Windows-account sign-in dialog in this throwaway profile.
-      "--disable-sync", "--disable-features=msImplicitSignin",
-      "--no-default-browser-check", "--window-size=520,780", "--app=https://soundcloud.com/signin"], { stdio: "ignore" });
-    for (let i = 0; i < 30 && !cdp; i++) {
-      await sleep(500);
-      const v = await fetch(`http://127.0.0.1:${LOGIN_PORT}/json/version`).then((r) => r.json()).catch(() => null);
-      if (v) cdp = await connect(v.webSocketDebuggerUrl);
-    }
-    if (!cdp) throw new Error("Edge did not open its debug port");
+    // The player uses the same profile, and one profile can't be open twice.
+    await stopEngine();
+    edge = spawn(edgeExe(), [`--user-data-dir=${LOGIN_PROFILE}`, `--remote-debugging-port=${LOGIN_PORT}`, ...EDGE_QUIET,
+      "--window-size=520,780", "--app=https://soundcloud.com/signin"], { stdio: "ignore" });
+    cdp = await edgeCdp(LOGIN_PORT);
     // Started from a background program, Windows may open the window behind Spotify: ask for the front.
     spawn("powershell.exe", ["-NoProfile", "-Command", `(New-Object -ComObject WScript.Shell).AppActivate(${edge.pid})`], { stdio: "ignore" });
     // When Edge exits, the socket isn't always reported closed: never wait on it for long.
@@ -238,7 +233,80 @@ async function browserLogin() {
     cdp?.ws.close();
     edge?.kill();
     loginRunning = false;
+    if (engineWanted) startEngine();
   }
+}
+
+function edgeExe() {
+  const exe = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].filter(Boolean)
+    .map((d) => path.join(d, "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => fs.existsSync(p));
+  if (!exe) throw new Error("Microsoft Edge not found");
+  return exe;
+}
+// No first-run pages, and no Edge sync / Windows-account sign-in dialog in this profile.
+const EDGE_QUIET = ["--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-features=msImplicitSignin"];
+// Connects to an Edge debug port once it is open (up to 15 s).
+async function edgeCdp(port) {
+  for (let i = 0; i < 30; i++) {
+    const v = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json()).catch(() => null);
+    if (v) return connect(v.webSocketDebuggerUrl);
+    await sleep(500);
+  }
+  throw new Error(`Edge did not open debug port ${port}`);
+}
+
+// --- Player --------------------------------------------------------------------------------------
+// Spotify's browser can't decode AAC, which most SoundCloud tracks (and all protected ones) use.
+// So the sound comes from an invisible (headless) Edge that the helper controls. It uses the
+// sign-in profile, so it is signed in to the same SoundCloud account.
+const ENGINE_PORT = 9225;
+let engine = null; // { cdp, send } while running
+let engineWanted = false; // true while Spotify is connected
+let engineStarting = null;
+
+function startEngine() {
+  engineWanted = true;
+  if (engine || loginRunning) return Promise.resolve(engine);
+  return (engineStarting ??= (async () => {
+    try {
+      // A player left over from an earlier helper is reused instead of starting a second one.
+      const running = await fetch(`http://127.0.0.1:${ENGINE_PORT}/json/version`).then(() => true, () => false);
+      if (!running) spawn(edgeExe(), ["--headless=new", `--user-data-dir=${LOGIN_PROFILE}`, `--remote-debugging-port=${ENGINE_PORT}`,
+        ...EDGE_QUIET, "--autoplay-policy=no-user-gesture-required", "about:blank"], { stdio: "ignore" });
+      const cdp = await edgeCdp(ENGINE_PORT);
+      const page = (await cdp.send("Target.getTargets")).targetInfos.find((t) => t.type === "page");
+      const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+      const send = (method, params) => Promise.race([cdp.send(method, params, sessionId), sleep(15000).then(() => { throw new Error(method + " timed out"); })]);
+      await send("Page.enable");
+      await send("Runtime.enable");
+      if (!page.url.startsWith("https://soundcloud.com")) await send("Page.navigate", { url: "https://soundcloud.com/discover" });
+      engine = { cdp, send };
+      cdp.ws.addEventListener("close", () => { if (engine?.cdp === cdp) engine = null; });
+      log(running ? "player reconnected" : "player started");
+      return engine;
+    } catch (e) {
+      log("player failed to start", e.message);
+      return null;
+    } finally {
+      engineStarting = null;
+    }
+  })());
+}
+
+async function stopEngine() {
+  await engineStarting;
+  const e = engine;
+  engine = null;
+  // Close by port too: a player can be running without this helper knowing it (left over).
+  const portOpen = () => fetch(`http://127.0.0.1:${ENGINE_PORT}/json/version`).then(() => true, () => false);
+  const cdp = e?.cdp ?? ((await portOpen()) ? await edgeCdp(ENGINE_PORT).catch(() => null) : null);
+  if (!cdp) return;
+  await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(3000)]);
+  cdp.ws.close();
+  // Wait until the profile is free again (the browser has really exited).
+  for (let i = 0; i < 20 && (await portOpen()); i++) await sleep(250);
+  await sleep(500);
+  log("player stopped");
 }
 
 // Spotify started from a shortcut, its own autostart, an update or Spicetify has no debug port.
