@@ -279,6 +279,7 @@ function startEngine() {
       const send = (method, params) => Promise.race([cdp.send(method, params, sessionId), sleep(15000).then(() => { throw new Error(method + " timed out"); })]);
       await send("Page.enable");
       await send("Runtime.enable");
+      await send("Page.addScriptToEvaluateOnNewDocument", { source: MEDIA_HOOK });
       if (!page.url.startsWith("https://soundcloud.com")) await send("Page.navigate", { url: "https://soundcloud.com/discover" });
       engine = { cdp, send };
       cdp.ws.addEventListener("close", () => { if (engine?.cdp === cdp) engine = null; });
@@ -292,6 +293,63 @@ function startEngine() {
     }
   })());
 }
+
+// SoundCloud's audio elements aren't always in the page; remember every one that plays.
+const MEDIA_HOOK = `window.__media = [];
+const __play = HTMLMediaElement.prototype.play;
+HTMLMediaElement.prototype.play = function () { if (!__media.includes(this)) __media.push(this); return __play.apply(this, arguments); };`;
+
+// Clicks the big play button of the track page at \`path\` (newer track pages put it in an inner frame).
+const clickHeroPlay = (path) => `(() => {
+  if (location.pathname !== ${JSON.stringify(path)}) return false;
+  document.querySelector("#onetrust-reject-all-handler")?.click();
+  const docs = [document.querySelector("iframe.webiIframe")?.contentDocument, document].filter(Boolean);
+  for (const d of docs) {
+    const b = [...d.querySelectorAll("button, a")].find((b) =>
+      /^play$/i.test(b.getAttribute("aria-label") || b.title || "") && b.getBoundingClientRect().width >= 40);
+    if (b) { b.click(); return true; }
+  }
+  return false;
+})()`;
+
+// What the player is doing, read from SoundCloud's own player bar and the playing audio element.
+const PLAYER_STATE = `(() => {
+  const media = window.__media || [];
+  const m = media.filter((x) => !x.paused).pop() || media[media.length - 1];
+  const link = document.querySelector(".playbackSoundBadge__titleLink");
+  const art = document.querySelector(".playbackSoundBadge span.sc-artwork, .playbackSoundBadge .image__full");
+  const secs = (sel) => (document.querySelector(sel + " span[aria-hidden]")?.textContent || "").split(":").reduce((a, b) => a * 60 + +b, 0);
+  return {
+    title: link?.title || "", url: link ? new URL(link.getAttribute("href"), location.origin).href : "",
+    artist: document.querySelector(".playbackSoundBadge__lightLink")?.title || "",
+    artwork: (art && getComputedStyle(art).backgroundImage.match(/url\\("?(.*?)"?\\)/)?.[1]) || "",
+    playing: !!document.querySelector(".playControls__play.playing"),
+    position: m ? m.currentTime : secs(".playbackTimeline__timePassed"),
+    duration: m && isFinite(m.duration) ? m.duration : secs(".playbackTimeline__duration"),
+  };
+})()`;
+
+const inEngine = async (expression) => {
+  const e = engine ?? (await startEngine());
+  if (!e) throw new Error("player not running");
+  const r = await e.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  return r.result.value;
+};
+
+// Plays one track from its soundcloud.com link.
+async function playerPlayTrack(url) {
+  const { pathname } = new URL(url);
+  // Already on that page: navigating again would only reload it, so just press play.
+  if ((await inEngine("location.pathname")) !== pathname) await inEngine(`location.href = ${JSON.stringify(url)}`);
+  for (let i = 0; i < 60; i++) {
+    await sleep(250);
+    if (await inEngine(clickHeroPlay(pathname)).catch(() => false)) return log("player: playing", url);
+  }
+  throw new Error("play button not found on " + url);
+}
+const playerState = () => inEngine(PLAYER_STATE);
+const playerToggle = () => inEngine(`document.querySelector(".playControls__play")?.click()`);
 
 async function stopEngine() {
   await engineStarting;
@@ -365,4 +423,5 @@ async function main() {
   }
 }
 
-module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin };
+module.exports = { cleanHeaders, crossSiteCookie, argsOf, addLook, isScCookie, toSpotifyCookie, browserLogin,
+  startEngine, playerPlayTrack, playerState, playerToggle };
