@@ -49,13 +49,47 @@
     __scPlay(JSON.stringify({ url: itemFor(b) }));
   };
 
+  // The SoundCloud page in Spotify's tab (inner frames sit inside it).
+  const root = (() => { let w = window; try { while (w.parent !== top) w = w.parent; } catch {} return w; })();
+  // A soundcloud.com page that should open in the tab, not in a new window (Spotify sends those to the default browser).
+  const tabUrl = (href) => {
+    try {
+      const u = new URL(href, location.href);
+      if (u.hostname !== "soundcloud.com" || /^\/(signin|connect|logout)/.test(u.pathname)) return "";
+      return u.pathname.replace(/^\/n(?=\/)/, "") + u.search.replace(/[?&](crossfade|v2_layout|embedded|webi_embed_id|theme)=[^&]*/g, "").replace(/^&/, "?");
+    } catch { return ""; }
+  };
+  // Navigates the tab inside SoundCloud's own app (its router follows history changes), so it stays fast.
+  const openInTab = (path) => {
+    root.history.pushState(null, "", path);
+    root.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  };
+  // Links that would open a new window: SoundCloud's _blank links, Ctrl/Shift/middle clicks.
+  const onLink = (ev) => {
+    const a = ev.target.closest?.("a[href]");
+    const path = a && tabUrl(a.href);
+    if (!path || !(a.target === "_blank" || a.target === "_top" || ev.button === 1 || ev.ctrlKey || ev.shiftKey || ev.metaKey)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    openInTab(path);
+  };
+
   // SoundCloud's newer pages run in inner frames it preloads and switches internally, where the helper's
-  // scripts don't always arrive: install the click catcher into those same-site frames from here.
+  // scripts don't always arrive: install the catchers into those same-site frames from here.
   const install = (win) => {
     try {
       if (win.__scPlayCatcher || !/(^|\.)soundcloud\.com$/.test(win.location.hostname)) return;
       win.__scPlayCatcher = true;
       win.document.addEventListener("click", onClick, true);
+      win.document.addEventListener("click", onLink, true);
+      win.document.addEventListener("auxclick", onLink, true);
+      const open = win.open;
+      win.open = function (url, ...rest) {
+        const path = url && tabUrl(url);
+        if (!path) return open.call(this, url, ...rest);
+        openInTab(path);
+        return null;
+      };
     } catch {} // a frame from another site: not ours to touch
   };
   install(window);

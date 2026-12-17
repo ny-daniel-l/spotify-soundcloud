@@ -346,6 +346,9 @@ const PLAYER_STATE = `(() => {
     artist: document.querySelector(".playbackSoundBadge__lightLink")?.title || "",
     artwork: (art && getComputedStyle(art).backgroundImage.match(/url\\("?(.*?)"?\\)/)?.[1]) || "",
     playing: !!document.querySelector(".playControls__play.playing"),
+    shuffle: !!document.querySelector(".shuffleControl.m-shuffling"),
+    repeat: document.querySelector(".repeatControl.m-one") ? "one" : document.querySelector(".repeatControl.m-all") ? "all" : "none",
+    liked: !!document.querySelector(".playbackSoundBadge__like.sc-button-selected"),
     position: m ? m.currentTime : secs(".playbackTimeline__timePassed"),
     duration: m && isFinite(m.duration) ? m.duration : secs(".playbackTimeline__duration"),
   };
@@ -378,6 +381,9 @@ const PLAYER_COMMANDS = {
   toggle: () => `document.querySelector(".playControls__play")?.click()`,
   next: () => `document.querySelector(".skipControl__next")?.click()`,
   prev: () => `document.querySelector(".skipControl__previous")?.click()`,
+  shuffle: () => `document.querySelector(".shuffleControl")?.click()`,
+  repeat: () => `document.querySelector(".repeatControl")?.click()`,
+  like: () => `document.querySelector(".playbackSoundBadge__like")?.click()`,
   // SoundCloud keeps its own idea of the position, so seek through its progress bar, not the audio element.
   seek: (f) => `(() => {
     const w = document.querySelector(".playbackTimeline__progressWrapper");
@@ -466,6 +472,10 @@ if (require.main === module) {
   // Only one helper at a time: holding this local port is the lock.
   require("net").createServer().once("error", () => process.exit(0)).listen(9223, "127.0.0.1", () => {
     require("fs").writeFileSync(LOG_FILE, ""); // fresh log each start
+    // Windows mixer: the invisible player follows Spotify's level (volume-sync.ps1 exits with the helper).
+    const sync = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", require("path").join(__dirname, "volume-sync.ps1"),
+      "-HelperPid", String(process.pid)], { windowsHide: true });
+    sync.stdout.on("data", (d) => String(d).trim() && log(String(d).trim()));
     main();
   });
 }
